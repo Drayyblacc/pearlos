@@ -1,36 +1,100 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Helm
 
-## Getting Started
+A private business operating system for running a company with a team: clients, projects and tasks, quotes and invoices, finance, an AI assistant with memory and voice, Gmail and Google Calendar. It runs on your own VPS and has one shared database, with the owner in full control.
 
-First, run the development server:
+## What is in it
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+| Area | What it does |
+| --- | --- |
+| Dashboard | AI usage gauges, model switch (Anthropic, OpenRouter, local), data flow view, cash, monthly income, target ring, your tasks, live team activity |
+| Clients | CRM with leads, active and past clients, linked projects and invoices |
+| Projects and tasks | Project boards (to do, in progress, done), assignment to team members, due dates, priorities |
+| Finance | Quotes and invoices with line items, deposits, payments, part payments, overdue tracking, expenses, print or save as PDF |
+| Chat | Assistant that reads and updates your real business data through tools, voice input, spoken replies, per message cost |
+| Memory | Shared business notes and private owner notes the assistant always draws on, visual memory map |
+| Inbox and Calendar | Each person connects their own Google account; read mail, send mail, view and add events |
+| Team | Add people, set role, choose which areas each person can open, limit AI providers and monthly AI spend, suspend, reset password, sign out all devices |
+| Activity log | Every sign in, change, email sent and AI action, with before and after details, filter and CSV export. Owner only |
+| Settings | Company details for invoices, currency, targets, AI models and privacy mode. Owner only |
+
+## Who sees what
+
+* **Owner**: everything, including the activity log, settings, every team member's business chats (read only) and private personal chats and notes that nobody else can see.
+* **Admin**: all business areas and can manage members. Cannot see the activity log, settings or the owner's personal space.
+* **Member**: only the areas the owner ticks. The assistant also only gets tools for those areas, so it cannot leak finance data to someone without finance access.
+* Team members are told on their account page that activity is recorded.
+
+**Privacy mode:** when on, personal chats are forced onto the local model so that private data never leaves your server.
+
+## Deploy on your VPS
+
+You need: a VPS running Ubuntu 22.04 or 24.04 with at least 2 GB RAM (8 GB or more if you want local AI), a domain or subdomain pointed at the VPS IP, and Docker installed.
+
+```sh
+# 1. install docker
+curl -fsSL https://get.docker.com | sh
+
+# 2. get the code onto the server
+git clone YOUR_REPO_URL /opt/helm && cd /opt/helm
+
+# 3. configure
+cp .env.example .env
+nano .env        # fill in DOMAIN, APP_URL, the two secrets and any API keys
+
+# 4. start
+docker compose up -d --build
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Then open `https://your-domain`. The first visit asks you to create the owner account. This can only happen once.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Local AI models (optional)
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```sh
+docker compose --profile local-ai up -d
+docker compose exec ollama ollama pull qwen3:8b
+```
 
-## Learn More
+Sizing guide:
+* `qwen3:8b` needs about 8 GB RAM and is slow on CPU only.
+* 27B to 32B models need about 24 GB RAM, or a GPU, to be usable.
+* With a small VPS, use the Anthropic API or OpenRouter for the team and keep local models for private chats.
 
-To learn more about Next.js, take a look at the following resources:
+### Google mail and calendar
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+1. Go to console.cloud.google.com, create a project, then enable the Gmail API and the Google Calendar API.
+2. Under OAuth consent screen, choose External and add your team as test users (or publish the app).
+3. Under Credentials, create an OAuth client ID of type Web application. Set the authorised redirect URI to `https://your-domain/api/google/callback`.
+4. Put the client ID and secret in `.env` and run `docker compose up -d`.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+### Backups
 
-## Deploy on Vercel
+```sh
+crontab -e
+0 3 * * * cd /opt/helm && sh scripts/backup.sh
+```
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+This keeps 14 days of database dumps in `/opt/helm/backups`. Copy them off the server regularly.
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+### Updating
+
+```sh
+cd /opt/helm && git pull && docker compose up -d --build
+```
+
+Database changes are applied automatically when the app starts.
+
+## Development
+
+```sh
+npm install
+cp .env.example .env     # point DATABASE_URL at a local Postgres
+npm run db:migrate
+npm run dev
+npm run seed:demo        # optional sample data
+```
+
+After changing `src/db/schema.ts`, run `npm run db:generate` and commit the new file in `drizzle/`.
+
+## Changing the name
+
+Set `APP_NAME` and `NEXT_PUBLIC_APP_NAME` in `.env` and rebuild.

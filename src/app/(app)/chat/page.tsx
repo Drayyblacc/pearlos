@@ -1,0 +1,40 @@
+import Link from "next/link";
+import { eq } from "drizzle-orm";
+import { MessageSquare } from "lucide-react";
+import { db, t } from "@/db";
+import { requireUser } from "@/lib/auth";
+import { chatShared, memberChats } from "@/lib/chatdata";
+import { ChatSidebar } from "@/components/ChatSidebar";
+import { ago } from "@/lib/format";
+import { newConversation } from "@/actions/chat";
+
+export default async function ChatHome({ searchParams }: { searchParams: Promise<{ member?: string }> }) {
+  const user = await requireUser("ai");
+  const { member } = await searchParams;
+  const { convs, team } = await chatShared(user);
+  const viewing = member && user.role === "OWNER" ? (await db.select().from(t.users).where(eq(t.users.id, member)))[0] : null;
+  const theirs = viewing ? await memberChats(viewing.id) : [];
+  return (
+    <div className="chat-layout">
+      <ChatSidebar convs={convs} owner={user.role === "OWNER"} team={team} />
+      <div className="card" style={{ display: "grid", placeItems: "center" }}>
+        {viewing ? (
+          <div style={{ width: "100%", maxWidth: 640 }}>
+            <div className="eyebrow">Team chats</div>
+            <h2 className="h1">{viewing.name}</h2>
+            <p className="sub" style={{ marginBottom: 16 }}>Read only. You see every business chat this person has had with the assistant.</p>
+            {theirs.length === 0 && <div className="empty">No chats yet.</div>}
+            {theirs.map((c) => <Link key={c.id} href={`/chat/${c.id}`} className="row between chat-link"><span>{c.title}</span><span className="faint">{ago(c.updatedAt)}</span></Link>)}
+          </div>
+        ) : (
+          <div style={{ textAlign: "center" }}>
+            <div className="orb" style={{ width: 120, height: 120, margin: "0 auto 20px" }} />
+            <h2 className="h1">Ask anything.</h2>
+            <p className="sub" style={{ marginBottom: 18 }}>Start a chat. Speak or type.</p>
+            <form action={newConversation}><button name="scope" value="BUSINESS" className="btn primary"><MessageSquare /> New chat</button></form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

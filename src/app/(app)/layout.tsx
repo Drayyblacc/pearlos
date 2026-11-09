@@ -1,0 +1,54 @@
+import Link from "next/link";
+import { MessageSquare, Cpu, Cloud, Lock } from "lucide-react";
+import { requireUser } from "@/lib/auth";
+import { canOpen } from "@/lib/permissions";
+import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
+import { getSettings } from "@/lib/settings";
+import { Sidebar, type NavItem } from "@/components/Sidebar";
+
+export const dynamic = "force-dynamic";
+
+export default async function AppLayout({ children }: { children: React.ReactNode }) {
+  const user = await requireUser();
+  const s = await getSettings();
+  const can = (m: Parameters<typeof canOpen>[1]) => canOpen(user, m);
+
+  const work: NavItem[] = [
+    { key: "dashboard", href: "/", label: "Dashboard" },
+    ...(can("inbox") ? [{ key: "inbox", href: "/inbox", label: "Inbox" } as NavItem] : []),
+    ...(can("ai") ? [{ key: "chat", href: "/chat", label: "Chat" } as NavItem] : []),
+    ...(can("calendar") ? [{ key: "calendar", href: "/calendar", label: "Calendar" } as NavItem] : []),
+    ...(can("memory") ? [{ key: "memory", href: "/memory", label: "Memory" } as NavItem] : []),
+  ];
+  const tools: NavItem[] = [
+    ...(can("clients") ? [{ key: "clients", href: "/clients", label: "Clients" } as NavItem] : []),
+    ...(can("projects") ? [{ key: "projects", href: "/projects", label: "Projects" } as NavItem, { key: "tasks", href: "/tasks", label: "My tasks" } as NavItem] : []),
+    ...(can("finance") ? [{ key: "finance", href: "/finance", label: "Finance" } as NavItem] : []),
+  ];
+  const admin: NavItem[] = [
+    ...(can("team") ? [{ key: "team", href: "/team", label: "Team" } as NavItem] : []),
+    ...(can("activity") ? [{ key: "activity", href: "/activity", label: "Activity log" } as NavItem] : []),
+    ...(can("settings") ? [{ key: "settings", href: "/settings", label: "Settings" } as NavItem] : []),
+  ];
+
+  const prov = s.ai.defaultProvider;
+  const ProvIcon = prov === "ollama" ? Cpu : Cloud;
+
+  return (
+    <div className="shell">
+      <Sidebar appName={APP_NAME} tagline={APP_TAGLINE} work={work} tools={tools} admin={admin} user={{ name: user.name, role: user.role }} />
+      <div className="main">
+        <header className="topbar">
+          <div className="crumbs"><b>{s.company.name}</b></div>
+          <div className="spacer" />
+          {can("ai") && <Link href="/chat" className="btn sm ghost"><MessageSquare /> Chat</Link>}
+          <span className={`pill ${prov === "ollama" ? "green" : "violet"}`} title="Default AI model">
+            <ProvIcon size={12} /> {prov === "ollama" ? "Local" : "Cloud"} · {s.ai.models[prov]}
+          </span>
+          {s.ai.personalLocalOnly && <span className="pill" title="Personal chats stay on your server"><Lock size={12} /> Private mode</span>}
+        </header>
+        <main className="content">{children}</main>
+      </div>
+    </div>
+  );
+}

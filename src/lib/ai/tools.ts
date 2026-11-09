@@ -1,0 +1,150 @@
+import "server-only";
+import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { db, t } from "@/db";
+import type { User } from "@/db/schema";
+import { canOpen, type Module } from "@/lib/permissions";
+import { logActivity } from "@/lib/log";
+import { financeSummary } from "@/lib/finance";
+import type { ToolDef } from "./providers";
+
+type Ctx = { user: User; scope: "PERSONAL" | "BUSINESS" };
+type Tool = ToolDef & { module: Module; run: (args: Record<string, unknown>, ctx: Ctx) => Promise<unknown> };
+
+const s = (v: unknown) => (v == null ? undefined : String(v));
+
+const TOOLS: Tool[] = [
+  {
+    name: "search_clients", module: "clients",
+    description: "Search clients by name, company or email. Empty query lists recent clients.",
+    parameters: { type: "object", properties: { query: { type: "string" } } },
+    run: async ({ query }) => {
+      const q = s(query)?.trim();
+      return db.select().from(t.clients)
+        .where(q ? or(ilike(t.clients.name, `%${q}%`), ilike(t.clients.company, `%${q}%`), ilike(t.clients.email, `%${q}%`)) : undefined)
+        .orderBy(desc(t.clients.updatedAt)).limit(20);
+    },
+  },
+  {
+    name: "create_client", module: "clients",
+    description: "Create a new client record.",
+    parameters: { type: "object", properties: { name: { type: "string" }, company: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, status: { type: "string", enum: ["lead", "active", "past"] }, notes: { type: "string" } }, required: ["name"] },
+    run: async (a, { user }) => {
+      const [c] = await db.insert(t.clients).values({ name: s(a.name)!, company: s(a.company), email: s(a.email), phone: s(a.phone), status: s(a.status) ?? "active", notes: s(a.notes), ownerId: user.id }).returning();
+      await logActivity({ userId: user.id, actorType: "AI", action: "create", entity: "client", entityId: c.id, summary: `AI created client ${c.name} for ${user.name}` });
+      return c;
+    },
+  },
+  {
+    name: "list_projects", module: "projects",
+    description: "List projects with client name and open task counts. Optional status filter: planning, active, on_hold, done.",
+    parameters: { type: "object", properties: { status: { type: "string" } } },
+    run: async ({ status }) =>
+      db.select({
+        id: t.projects.id, name: t.projects.name, status: t.projects.status, budget: t.projects.budget, dueDate: t.projects.dueDate,
+        client: t.clients.name,
+        openTasks: sql<number>`(select count(*)::int from tasks where tasks.project_id = "projects"."id" and tasks.status <> 'done')`,
+      }).from(t.projects).leftJoin(t.clients, eq(t.clients.id, t.projects.clientId))
+        .where(status ? eq(t.projects.status, String(status)) : undefined).orderBy(desc(t.projects.updatedAt)).limit(50),
+  },
+  {
+    name: "list_tasks", module: "projects",
+    description: "List tasks. assignee 'me' for the current user, or 'all'. status: todo, doing, done or open (not done).",
+    parameters: { type: "object", properties: { assignee: { type: "string", enum: ["me", "all"] }, status: { type: "string" } } },
+    run: async ({ assignee, status }, { user }) => {
+      const conds = [];
+      if (assignee !== "all") conds.push(eq(t.tasks.assigneeId, user.id));
+      if (status === "open") conds.push(sql`${t.tasks.status} <> 'done'`);
+      else if (status) conds.push(eq(t.tasks.status, String(status)));
+      return db.select({ id: t.tasks.id, title: t.tasks.title, status: t.tasks.status, priority: t.tasks.priority, dueDate: t.tasks.dueDate, project: t.projects.name, assignee: t.users.name })
+        .from(t.tasks).leftJoin(t.projects, eq(t.projects.id, t.tasks.projectId)).leftJoin(t.users, eq(t.users.id, t.tasks.assigneeId))
+        .where(conds.length ? and(...conds) : undefined).orderBy(t.tasks.dueDate).limit(60);
+    },
+  },
+  {
+    name: "create_task", module: "projects",
+    description: "Create a task. Optionally attach to a project by id and assign by team member email.",
+    parameters: { type: "object", properties: { title: { type: "string" }, details: { type: "string" }, projectId: { type: "string" }, assigneeEmail: { type: "string" }, dueDate: { type: "string", description: "ISO date" }, priority: { type: "string", enum: ["low", "normal", "high"] } }, required: ["title"] },
+    run: async (a, { user }) => {
+      let assigneeId: string | null = user.id;
+      if (a.assigneeEmail) {
+        const [u] = await db.select().from(t.users).where(eq(t.users.email, String(a.assigneeEmail).toLowerCase()));
+        assigneeId = u?.id ?? null;
+      }
+      const [task] = await db.insert(t.tasks).values({
+        title: s(a.title)!, details: s(a.details), projectId: s(a.projectId) || null, assigneeId, creatorId: user.id,
+        priority: s(a.priority) ?? "normal", dueDate: a.dueDate ? new Date(String(a.dueDate)) : null,
+      }).returning();
+      await logActivity({ userId: user.id, actorType: "AI", action: "create", entity: "task", entityId: task.id, summary: `AI created task "${task.title}" for ${user.name}` });
+      return task;
+    },
+  },
+  {
+    name: "update_task_status", module: "projects",
+    description: "Change a task status to todo, doing or done.",
+    parameters: { type: "object", properties: { taskId: { type: "string" }, status: { type: "string", enum: ["todo", "doing", "done"] } }, required: ["taskId", "status"] },
+    run: async ({ taskId, status }, { user }) => {
+      const [task] = await db.update(t.tasks).set({ status: String(status) }).where(eq(t.tasks.id, String(taskId))).returning();
+      if (!task) return { error: "Task not found" };
+      await logActivity({ userId: user.id, actorType: "AI", action: "update", entity: "task", entityId: task.id, summary: `AI set task "${task.title}" to ${status}` });
+      return task;
+    },
+  },
+  {
+    name: "finance_summary", module: "finance",
+    description: "Money overview: cash received, outstanding invoices, overdue, expenses and monthly income for the last 6 months.",
+    parameters: { type: "object", properties: {} },
+    run: async () => financeSummary(),
+  },
+  {
+    name: "list_invoices", module: "finance",
+    description: "List invoices and quotes with totals and amounts paid. Optional status filter.",
+    parameters: { type: "object", properties: { status: { type: "string" } } },
+    run: async ({ status }) =>
+      db.select({
+        id: t.invoices.id, number: t.invoices.number, kind: t.invoices.kind, status: t.invoices.status, dueDate: t.invoices.dueDate, client: t.clients.name,
+        total: sql<number>`coalesce((select sum(quantity*unit_price) from invoice_items where invoice_id = "invoices"."id"),0)`,
+        paid: sql<number>`coalesce((select sum(amount) from payments where invoice_id = "invoices"."id"),0)`,
+      }).from(t.invoices).leftJoin(t.clients, eq(t.clients.id, t.invoices.clientId))
+        .where(status ? eq(t.invoices.status, String(status)) : undefined).orderBy(desc(t.invoices.issueDate)).limit(50),
+  },
+  {
+    name: "remember", module: "ai",
+    description: "Save a durable fact to memory when the user asks you to remember something.",
+    parameters: { type: "object", properties: { content: { type: "string" }, tags: { type: "array", items: { type: "string" } } }, required: ["content"] },
+    run: async ({ content, tags }, { user, scope }) => {
+      const [m] = await db.insert(t.memoryNotes).values({ content: String(content), tags: Array.isArray(tags) ? tags.map(String) : [], userId: user.id, scope, source: "chat" }).returning();
+      await logActivity({ userId: user.id, actorType: "AI", action: "create", entity: "memory", entityId: m.id, summary: `AI saved a ${scope.toLowerCase()} memory note` });
+      return { saved: true };
+    },
+  },
+  {
+    name: "search_memory", module: "ai",
+    description: "Search saved memory notes by keyword.",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    run: async ({ query }, ctx) => searchMemory(ctx.user, String(query), 15),
+  },
+];
+
+/** Business memory is shared; personal memory is only ever visible to its author. */
+export async function searchMemory(user: User, query: string, limit = 12) {
+  const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 2).slice(0, 8);
+  const visible = or(eq(t.memoryNotes.scope, "BUSINESS"), eq(t.memoryNotes.userId, user.id));
+  const match = words.length ? or(...words.map((w) => ilike(t.memoryNotes.content, `%${w}%`))) : undefined;
+  return db.select({ content: t.memoryNotes.content, scope: t.memoryNotes.scope, tags: t.memoryNotes.tags })
+    .from(t.memoryNotes).where(match ? and(visible, match) : visible).orderBy(desc(t.memoryNotes.updatedAt)).limit(limit);
+}
+
+export function toolsFor(user: User) {
+  return TOOLS.filter((x) => canOpen(user, x.module));
+}
+
+export async function runTool(name: string, args: Record<string, unknown>, ctx: Ctx) {
+  const tool = toolsFor(ctx.user).find((x) => x.name === name);
+  if (!tool) return { error: `Tool ${name} is not available to this user.` };
+  try {
+    return await tool.run(args ?? {}, ctx);
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+

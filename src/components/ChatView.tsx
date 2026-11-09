@@ -1,0 +1,169 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square } from "lucide-react";
+
+type Msg = { id: string; role: string; content: string; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
+type ProviderOpt = { id: string; label: string; model: string };
+
+/* minimal markdown: code blocks, bold, line breaks, bullets */
+function render(text: string) {
+  const parts = text.split(/```(?:\w+)?\n?([\s\S]*?)```/g);
+  return parts.map((p, i) =>
+    i % 2 ? <pre key={i}><code>{p}</code></pre> : (
+      <div key={i} dangerouslySetInnerHTML={{ __html: p
+        .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+        .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/^\s*[-*] (.+)$/gm, "&bull; $1")
+        .replace(/\n/g, "<br/>") }} />
+    ),
+  );
+}
+
+type SR = { start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; continuous: boolean; interimResults: boolean; lang: string };
+
+export function ChatView({ conversationId, initial, scope, providers, defaultProvider, forcedLocal, readOnly, userName }: {
+  conversationId: string; initial: Msg[]; scope: "PERSONAL" | "BUSINESS"; providers: ProviderOpt[]; defaultProvider: string; forcedLocal: boolean; readOnly?: boolean; userName: string;
+}) {
+  const [msgs, setMsgs] = useState<Msg[]>(initial);
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [provider, setProvider] = useState(forcedLocal ? "ollama" : defaultProvider);
+  const [listening, setListening] = useState(false);
+  const [speak, setSpeak] = useState(false);
+  const [speaking, setSpeaking] = useState(false);
+  const recRef = useRef<SR | null>(null);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => { const el = listRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }, [msgs, busy]);
+  useEffect(() => { try { setSpeak(localStorage.getItem("helm_speak") === "1"); } catch {} }, []);
+
+  async function say(content: string) {
+    if (!speak) return;
+    const plain = content.replace(/```[\s\S]*?```/g, "").replace(/[*#`]/g, "").slice(0, 1500);
+    setSpeaking(true);
+    try {
+      const r = await fetch("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: plain }) });
+      if (r.status === 200) {
+        const url = URL.createObjectURL(await r.blob());
+        const a = new Audio(url); audioRef.current = a;
+        a.onended = () => setSpeaking(false);
+        await a.play();
+        return;
+      }
+    } catch {}
+    const u = new SpeechSynthesisUtterance(plain);
+    u.onend = () => setSpeaking(false);
+    speechSynthesis.speak(u);
+  }
+
+  function stopSpeaking() {
+    audioRef.current?.pause(); speechSynthesis.cancel(); setSpeaking(false);
+  }
+
+  async function send(content?: string) {
+    const body = (content ?? text).trim();
+    if (!body || busy) return;
+    setText(""); setError(""); setBusy(true);
+    setMsgs((m) => [...m, { id: "tmp" + Date.now(), role: "user", content: body }]);
+    try {
+      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId, text: body, provider }) });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || "Request failed");
+      setMsgs((m) => [...m, j.message]);
+      say(j.message.content);
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggleMic() {
+    const W = window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR };
+    const Ctor = W.SpeechRecognition || W.webkitSpeechRecognition;
+    if (!Ctor) { setError("Voice input needs Chrome, Edge or Safari."); return; }
+    if (listening) { recRef.current?.stop(); return; }
+    const rec = new Ctor();
+    rec.lang = "en-GB"; rec.continuous = false; rec.interimResults = false;
+    rec.onresult = (e) => { const said = e.results[0][0].transcript; send(said); };
+    rec.onend = () => setListening(false);
+    recRef.current = rec; rec.start(); setListening(true);
+  }
+
+  const state = busy ? "thinking" : speaking ? "speaking" : listening ? "" : "idle";
+  const current = providers.find((p) => p.id === provider);
+  const isLocal = provider === "ollama";
+
+  return (
+    <div className="chat-main">
+      {!readOnly && (
+        <div className="live-banner">
+          <div className={`orb ${state}`} />
+          <div style={{ flex: 1 }}>
+            <div className="eyebrow">{busy ? "Thinking" : speaking ? "Speaking" : listening ? "Listening" : "Ready"}</div>
+            <div style={{ fontSize: 18, fontWeight: 300, margin: "4px 0 10px" }}>{busy ? "Working on it." : listening ? "Listening. Just talk." : `How can I help, ${userName.split(" ")[0]}?`}</div>
+            <div className="row wrap" style={{ gap: 6 }}>
+              <button className="btn sm" onClick={toggleMic}>{listening ? <MicOff /> : <Mic />} {listening ? "Stop" : "Mic"}</button>
+              <button className="btn sm" onClick={() => { const v = !speak; setSpeak(v); try { localStorage.setItem("helm_speak", v ? "1" : "0"); } catch {} if (!v) stopSpeaking(); }}>{speak ? <Volume2 /> : <VolumeX />} Sound {speak ? "on" : "off"}</button>
+              {speaking && <button className="btn sm" onClick={stopSpeaking}><Square /> Stop voice</button>}
+            </div>
+          </div>
+          <div className="stack" style={{ gap: 6, minWidth: 190 }}>
+            <span className="stat-label">Model</span>
+            <select className="select" value={provider} onChange={(e) => setProvider(e.target.value)} disabled={forcedLocal}>
+              {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            </select>
+            <span className="faint" style={{ fontSize: 11 }}>{current?.model}</span>
+          </div>
+        </div>
+      )}
+
+      <div className="messages" ref={listRef}>
+        {msgs.length === 0 && !readOnly && (
+          <div className="hello">
+            <div>
+              <h2 className="h1">Ask anything.</h2>
+              <p className="sub">Your clients, projects, tasks{scope === "BUSINESS" ? " and money" : ""} are connected.</p>
+              <div className="chips">
+                {["Plan my day", "Which invoices are overdue?", "What tasks are open this week?", "Summarise my active projects"].map((q) => (
+                  <button key={q} className="btn sm" onClick={() => send(q)}>{q}</button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+        {msgs.map((m) => (
+          <div key={m.id} className={`msg ${m.role}`}>
+            {m.role === "assistant" && (
+              <div className="meta">
+                {m.provider === "ollama" ? <Cpu size={12} /> : <Cloud size={12} />} {m.model}
+                {m.tokensIn != null && <span>· {((m.tokensIn ?? 0) + (m.tokensOut ?? 0)).toLocaleString()} tokens</span>}
+                {m.costUsd != null && m.costUsd > 0 && <span>· ${m.costUsd.toFixed(4)}</span>}
+              </div>
+            )}
+            {render(m.content)}
+          </div>
+        ))}
+        {busy && <div className="msg assistant muted">Thinking...</div>}
+        {error && <div className="flash">{error}</div>}
+      </div>
+
+      {!readOnly && (
+        <>
+          <div className="privacy">{isLocal ? <><Lock /> Local: stays on your server</> : <><Cloud /> Sent to {current?.label}</>}{scope === "PERSONAL" && " · Personal chat"}</div>
+          <div className="composer">
+            <textarea value={text} placeholder="Ask anything..." onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(); } }} />
+            <div className="row between">
+              <button className="icon-btn" onClick={toggleMic} title="Voice input">{listening ? <MicOff /> : <Mic />}</button>
+              <button className="btn primary sm" onClick={() => send()} disabled={busy || !text.trim()}><Send /> Send</button>
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
