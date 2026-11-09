@@ -3,6 +3,7 @@ import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import type { User } from "@/db/schema";
 import { canOpen, type Module } from "@/lib/permissions";
+import { visibleTasks } from "@/lib/visibility";
 import { logActivity } from "@/lib/log";
 import { financeSummary } from "@/lib/finance";
 import { listMessages, mailAccountFor, myMailAccounts, readMessage } from "@/lib/mail";
@@ -52,30 +53,31 @@ const TOOLS: Tool[] = [
     description: "List tasks. assignee 'me' for the current user, or 'all'. status: todo, doing, done or open (not done).",
     parameters: { type: "object", properties: { assignee: { type: "string", enum: ["me", "all"] }, status: { type: "string" } } },
     run: async ({ assignee, status }, { user }) => {
-      const conds = [];
+      const conds = [visibleTasks(user.id)];
       if (assignee !== "all") conds.push(eq(t.tasks.assigneeId, user.id));
       if (status === "open") conds.push(sql`${t.tasks.status} <> 'done'`);
       else if (status) conds.push(eq(t.tasks.status, String(status)));
-      return db.select({ id: t.tasks.id, title: t.tasks.title, status: t.tasks.status, priority: t.tasks.priority, dueDate: t.tasks.dueDate, project: t.projects.name, assignee: t.users.name })
+      return db.select({ id: t.tasks.id, title: t.tasks.title, personal: t.tasks.personal, status: t.tasks.status, priority: t.tasks.priority, dueDate: t.tasks.dueDate, project: t.projects.name, assignee: t.users.name })
         .from(t.tasks).leftJoin(t.projects, eq(t.projects.id, t.tasks.projectId)).leftJoin(t.users, eq(t.users.id, t.tasks.assigneeId))
-        .where(conds.length ? and(...conds) : undefined).orderBy(t.tasks.dueDate).limit(60);
+        .where(and(...conds)).orderBy(t.tasks.dueDate).limit(60);
     },
   },
   {
     name: "create_task", module: "projects",
-    description: "Create a task. Optionally attach to a project by id and assign by team member email.",
-    parameters: { type: "object", properties: { title: { type: "string" }, details: { type: "string" }, projectId: { type: "string" }, assigneeEmail: { type: "string" }, dueDate: { type: "string", description: "ISO date" }, priority: { type: "string", enum: ["low", "normal", "high"] } }, required: ["title"] },
-    run: async (a, { user }) => {
+    description: "Create a task. Optionally attach to a project by id and assign by team member email. Set personal true for the user's private, non business tasks.",
+    parameters: { type: "object", properties: { title: { type: "string" }, personal: { type: "boolean" }, details: { type: "string" }, projectId: { type: "string" }, assigneeEmail: { type: "string" }, dueDate: { type: "string", description: "ISO date" }, priority: { type: "string", enum: ["low", "normal", "high"] } }, required: ["title"] },
+    run: async (a, { user, scope }) => {
       let assigneeId: string | null = user.id;
-      if (a.assigneeEmail) {
+      const personal = a.personal === true || scope === "PERSONAL";
+      if (a.assigneeEmail && !personal) {
         const [u] = await db.select().from(t.users).where(eq(t.users.email, String(a.assigneeEmail).toLowerCase()));
         assigneeId = u?.id ?? null;
       }
       const [task] = await db.insert(t.tasks).values({
-        title: s(a.title)!, details: s(a.details), projectId: s(a.projectId) || null, assigneeId, creatorId: user.id,
+        title: s(a.title)!, details: s(a.details), projectId: personal ? null : s(a.projectId) || null, assigneeId, creatorId: user.id, personal,
         priority: s(a.priority) ?? "normal", dueDate: a.dueDate ? new Date(String(a.dueDate)) : null,
       }).returning();
-      await logActivity({ userId: user.id, actorType: "AI", action: "create", entity: "task", entityId: task.id, summary: `AI created task "${task.title}" for ${user.name}` });
+      await logActivity({ userId: user.id, actorType: "AI", action: "create", entity: "task", entityId: task.id, summary: personal ? `AI added a personal task for ${user.name}` : `AI created task "${task.title}" for ${user.name}` });
       return task;
     },
   },
@@ -84,7 +86,7 @@ const TOOLS: Tool[] = [
     description: "Change a task status to todo, doing or done.",
     parameters: { type: "object", properties: { taskId: { type: "string" }, status: { type: "string", enum: ["todo", "doing", "done"] } }, required: ["taskId", "status"] },
     run: async ({ taskId, status }, { user }) => {
-      const [task] = await db.update(t.tasks).set({ status: String(status) }).where(eq(t.tasks.id, String(taskId))).returning();
+      const [task] = await db.update(t.tasks).set({ status: String(status) }).where(and(eq(t.tasks.id, String(taskId)), visibleTasks(user.id))).returning();
       if (!task) return { error: "Task not found" };
       await logActivity({ userId: user.id, actorType: "AI", action: "update", entity: "task", entityId: task.id, summary: `AI set task "${task.title}" to ${status}` });
       return task;

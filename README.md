@@ -1,4 +1,4 @@
-# Helm
+# Pearl OS
 
 A private business operating system for running a company with a team: clients, projects and tasks, quotes and invoices, finance, an AI assistant with memory and voice, Gmail and Google Calendar. It runs on your own VPS and has one shared database, with the owner in full control.
 
@@ -36,7 +36,7 @@ You need: a VPS running Ubuntu 22.04 or 24.04 with at least 2 GB RAM (8 GB or mo
 curl -fsSL https://get.docker.com | sh
 
 # 2. get the code onto the server
-git clone YOUR_REPO_URL /opt/helm && cd /opt/helm
+git clone YOUR_REPO_URL /opt/pearlos && cd /opt/pearlos
 
 # 3. configure
 cp .env.example .env
@@ -71,15 +71,15 @@ Sizing guide:
 
 ```sh
 crontab -e
-0 3 * * * cd /opt/helm && sh scripts/backup.sh
+0 3 * * * cd /opt/pearlos && sh scripts/backup.sh
 ```
 
-This keeps 14 days of database dumps in `/opt/helm/backups`. Copy them off the server regularly.
+This keeps 14 days of database dumps in `/opt/pearlos/backups`. Copy them off the server regularly.
 
 ### Updating
 
 ```sh
-cd /opt/helm && git pull && docker compose up -d --build
+cd /opt/pearlos && git pull && docker compose up -d --build
 ```
 
 Database changes are applied automatically when the app starts.

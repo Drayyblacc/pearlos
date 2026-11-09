@@ -11,5 +11,5 @@ export const projectOptions = () => db.select({ id: t.projects.id, name: t.proje
 
 export const taskSelect = {
   id: t.tasks.id, title: t.tasks.title, status: t.tasks.status, priority: t.tasks.priority, dueDate: t.tasks.dueDate,
-  assignee: t.users.name, project: t.projects.name,
+  assignee: t.users.name, project: t.projects.name, personal: t.tasks.personal,
 };

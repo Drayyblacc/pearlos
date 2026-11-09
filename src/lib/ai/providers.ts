@@ -85,7 +85,7 @@ async function openAiCompatibleChat({ provider, model, system, turns, tools, sig
   if (isOR) {
     if (!process.env.OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not set on the server.");
     headers.authorization = `Bearer ${process.env.OPENROUTER_API_KEY}`;
-    headers["x-title"] = process.env.NEXT_PUBLIC_APP_NAME || "Helm";
+    headers["x-title"] = process.env.NEXT_PUBLIC_APP_NAME || "Pearl OS";
   }
   const messages: unknown[] = [{ role: "system", content: system }];
   for (const t of turns) {

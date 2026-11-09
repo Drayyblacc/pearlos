@@ -27,7 +27,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
       <div style={{ display: "flex", flexDirection: "column", minHeight: 0 }}>
         {!mine && <div className="flash">Viewing {conv.owner}&apos;s chat. Read only.</div>}
         <ChatView key={id} conversationId={id} initial={msgs} scope={conv.c.scope} providers={providers}
-          defaultProvider={providers.some((p) => p.id === s.ai.defaultProvider) ? s.ai.defaultProvider : providers[0]?.id ?? "ollama"}
+          defaultProvider={s.ai.defaultProvider}
           forcedLocal={forced} readOnly={!mine} userName={user.name} />
       </div>
     </div>

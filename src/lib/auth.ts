@@ -9,7 +9,7 @@ import { db, t } from "@/db";
 import type { User } from "@/db/schema";
 import { canOpen, type Module } from "./permissions";
 
-const COOKIE = "helm_session";
+const COOKIE = "pearl_session";
 const DAYS = 14;
 const secret = () => new TextEncoder().encode(process.env.SESSION_SECRET!);
 

@@ -5,11 +5,11 @@ services:
     build:
       context: .
       args:
-        NEXT_PUBLIC_APP_NAME: ${APP_NAME:-Helm}
+        NEXT_PUBLIC_APP_NAME: ${APP_NAME:-Pearl OS}
     restart: unless-stopped
     env_file: .env
     environment:
-      DATABASE_URL: postgresql://helm:${POSTGRES_PASSWORD}@db:5432/helm
+      DATABASE_URL: postgresql://pearl:${POSTGRES_PASSWORD}@db:5432/pearl
       OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
     depends_on:
       db:
@@ -19,13 +19,13 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: helm
-      POSTGRES_DB: helm
+      POSTGRES_USER: pearl
+      POSTGRES_DB: pearl
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - dbdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "helm"]
+      test: ["CMD", "pg_isready", "-U", "pearl"]
       interval: 5s
       retries: 10
 

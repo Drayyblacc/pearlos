@@ -1,4 +1,4 @@
-import { Plus, Trash2, ArrowRight, ArrowLeft } from "lucide-react";
+import { Plus, Trash2, ArrowRight, ArrowLeft, Lock } from "lucide-react";
 import { createTask, setTaskStatus, deleteTask } from "@/actions/crm";
 import { Status } from "./ui";
 import { date } from "@/lib/format";
@@ -23,6 +23,7 @@ export function NewTaskForm({ people, projects, projectId, meId }: { people: Per
         <option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option>
       </select>
       <input className="input" type="date" name="dueDate" style={{ flex: "0 1 150px" }} />
+      {!projectId && <label className="check" title="Only you will see this task"><input type="checkbox" name="personal" /> <Lock size={13} /> Personal</label>}
       <button className="btn primary"><Plus /> Add</button>
     </form>
   );
@@ -31,12 +32,13 @@ export function NewTaskForm({ people, projects, projectId, meId }: { people: Per
 const NEXT: Record<string, string> = { todo: "doing", doing: "done" };
 const PREV: Record<string, string> = { doing: "todo", done: "doing" };
 
-export function TaskCard({ task }: { task: { id: string; title: string; status: string; priority: string; dueDate: Date | null; assignee: string | null; project?: string | null } }) {
+export function TaskCard({ task }: { task: { id: string; title: string; status: string; priority: string; dueDate: Date | null; assignee: string | null; project?: string | null; personal?: boolean } }) {
   const overdue = task.dueDate && task.status !== "done" && new Date(task.dueDate) < new Date();
   return (
     <div className="task">
       <div className="task-title">{task.title}</div>
       <div className="row wrap" style={{ gap: 6, marginBottom: 8 }}>
+        {task.personal && <span className="pill violet"><Lock size={11} /> personal</span>}
         {task.priority !== "normal" && <Status value={task.priority} />}
         {task.project && <span className="pill">{task.project}</span>}
         {task.dueDate && <span className={`pill ${overdue ? "red" : ""}`}>{date(task.dueDate)}</span>}

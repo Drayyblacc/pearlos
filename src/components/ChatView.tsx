@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square } from "lucide-react";
 
 type Msg = { id: string; role: string; content: string; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
-type ProviderOpt = { id: string; label: string; model: string };
+type ProviderOpt = { id: string; provider: string; model: string; label: string; free: boolean };
 
 /* minimal markdown: code blocks, bold, line breaks, bullets */
 function render(text: string) {
@@ -29,7 +29,13 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [provider, setProvider] = useState(forcedLocal ? "ollama" : defaultProvider);
+  // start where the chat left off: the model that wrote the last reply, if it is still available
+  const lastUsed = [...initial].reverse().find((m) => m.role === "assistant" && m.provider);
+  const startId = lastUsed && providers.some((p) => p.id === `${lastUsed.provider}::${lastUsed.model}`) ? `${lastUsed.provider}::${lastUsed.model}`
+    : providers.find((p) => p.provider === (forcedLocal ? "ollama" : defaultProvider))?.id ?? providers[0]?.id ?? "";
+  const [choice, setChoice] = useState(startId);
+  const current = providers.find((p) => p.id === choice);
+  const provider = current?.provider ?? "ollama";
   const [listening, setListening] = useState(false);
   const [speak, setSpeak] = useState(false);
   const [speaking, setSpeaking] = useState(false);
@@ -38,7 +44,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { const el = listRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }, [msgs, busy]);
-  useEffect(() => { try { setSpeak(localStorage.getItem("helm_speak") === "1"); } catch {} }, []);
+  useEffect(() => { try { setSpeak(localStorage.getItem("pearl_speak") === "1"); } catch {} }, []);
 
   async function say(content: string) {
     if (!speak) return;
@@ -69,7 +75,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
     setText(""); setError(""); setBusy(true);
     setMsgs((m) => [...m, { id: "tmp" + Date.now(), role: "user", content: body }]);
     try {
-      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId, text: body, provider }) });
+      const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId, text: body, provider: current?.provider, model: current?.model }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Request failed");
       setMsgs((m) => [...m, j.message]);
@@ -94,7 +100,6 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   }
 
   const state = busy ? "thinking" : speaking ? "speaking" : listening ? "" : "idle";
-  const current = providers.find((p) => p.id === provider);
   const isLocal = provider === "ollama";
 
   return (
@@ -107,16 +112,16 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
             <div style={{ fontSize: 18, fontWeight: 300, margin: "4px 0 10px" }}>{busy ? "Working on it." : listening ? "Listening. Just talk." : `How can I help, ${userName.split(" ")[0]}?`}</div>
             <div className="row wrap" style={{ gap: 6 }}>
               <button className="btn sm" onClick={toggleMic}>{listening ? <MicOff /> : <Mic />} {listening ? "Stop" : "Mic"}</button>
-              <button className="btn sm" onClick={() => { const v = !speak; setSpeak(v); try { localStorage.setItem("helm_speak", v ? "1" : "0"); } catch {} if (!v) stopSpeaking(); }}>{speak ? <Volume2 /> : <VolumeX />} Sound {speak ? "on" : "off"}</button>
+              <button className="btn sm" onClick={() => { const v = !speak; setSpeak(v); try { localStorage.setItem("pearl_speak", v ? "1" : "0"); } catch {} if (!v) stopSpeaking(); }}>{speak ? <Volume2 /> : <VolumeX />} Sound {speak ? "on" : "off"}</button>
               {speaking && <button className="btn sm" onClick={stopSpeaking}><Square /> Stop voice</button>}
             </div>
           </div>
           <div className="stack" style={{ gap: 6, minWidth: 190 }}>
             <span className="stat-label">Model</span>
-            <select className="select" value={provider} onChange={(e) => setProvider(e.target.value)} disabled={forcedLocal}>
-              {providers.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+            <select className="select" value={choice} onChange={(e) => setChoice(e.target.value)}>
+              {providers.filter((p) => !forcedLocal || p.provider === "ollama").map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
             </select>
-            <span className="faint" style={{ fontSize: 11 }}>{current?.model}</span>
+            <span className="faint" style={{ fontSize: 11 }}>{forcedLocal ? "Personal chat: local models only" : "Switch any time, the chat carries over"}</span>
           </div>
         </div>
       )}
@@ -140,6 +145,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
             {m.role === "assistant" && (
               <div className="meta">
                 {m.provider === "ollama" ? <Cpu size={12} /> : <Cloud size={12} />} {m.model}
+                <span className={`pill ${m.provider === "ollama" || m.model?.endsWith(":free") ? "green" : "violet"}`} style={{ padding: "0 7px", fontSize: 10 }}>{m.provider === "ollama" || m.model?.endsWith(":free") ? "free" : "paid"}</span>
                 {m.tokensIn != null && <span>· {((m.tokensIn ?? 0) + (m.tokensOut ?? 0)).toLocaleString()} tokens</span>}
                 {m.costUsd != null && m.costUsd > 0 && <span>· ${m.costUsd.toFixed(4)}</span>}
               </div>

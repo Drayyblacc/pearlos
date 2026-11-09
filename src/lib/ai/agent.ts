@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { logActivity } from "@/lib/log";
 import { chat, PROVIDERS, type Provider, type Turn } from "./providers";
 import { runTool, searchMemory, toolsFor } from "./tools";
+import { modelOptions } from "@/lib/chatdata";
 
 export async function monthSpend(userId: string) {
   const [r] = await db
@@ -17,15 +18,18 @@ export async function monthSpend(userId: string) {
 }
 
 /** Works out which provider a request may use, enforcing privacy mode and per user limits. */
-export async function resolveProvider(user: User, scope: "PERSONAL" | "BUSINESS", requested?: Provider) {
+export async function resolveProvider(user: User, scope: "PERSONAL" | "BUSINESS", requested?: Provider, requestedModel?: string) {
   const s = await getSettings();
-  if (scope === "PERSONAL" && s.ai.personalLocalOnly) return { provider: "ollama" as Provider, model: s.ai.models.ollama, forced: true };
   let p = requested && s.ai.enabled[requested] ? requested : s.ai.defaultProvider;
+  if (scope === "PERSONAL" && s.ai.personalLocalOnly) p = "ollama";
   if (user.role === "MEMBER" && user.aiProviders.length && !user.aiProviders.includes(p)) p = user.aiProviders[0] as Provider;
-  return { provider: p, model: s.ai.models[p], forced: false };
+  // a model can be switched at any point in a chat, but only to one on the approved list
+  const allowed = (await modelOptions([p])).map((o) => o.model);
+  const model = requestedModel && requested === p && allowed.includes(requestedModel) ? requestedModel : s.ai.models[p];
+  return { provider: p, model, forced: scope === "PERSONAL" && s.ai.personalLocalOnly };
 }
 
-export async function runAgent(opts: { user: User; conversationId: string; text: string; provider?: Provider }) {
+export async function runAgent(opts: { user: User; conversationId: string; text: string; provider?: Provider; model?: string }) {
   const { user, conversationId, text } = opts;
   const [conv] = await db.select().from(t.conversations).where(eq(t.conversations.id, conversationId));
   if (!conv || conv.userId !== user.id) throw new Error("Conversation not found.");
@@ -34,7 +38,7 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
     throw new Error("Your monthly AI budget is used up. Ask the owner to raise it.");
 
   const s = await getSettings();
-  const { provider, model } = await resolveProvider(user, conv.scope, opts.provider);
+  const { provider, model } = await resolveProvider(user, conv.scope, opts.provider, opts.model);
   if (!PROVIDERS[provider]) throw new Error("Unknown provider");
 
   await db.insert(t.messages).values({ conversationId, role: "user", content: text });

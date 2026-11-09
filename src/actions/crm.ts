@@ -1,7 +1,8 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { visibleTasks } from "@/lib/visibility";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
@@ -74,24 +75,28 @@ export async function deleteProject(fd: FormData) {
 /* ---------------- tasks ---------------- */
 export async function createTask(fd: FormData) {
   const user = await requireUser("projects");
+  const personal = fd.get("personal") === "on";
   const [task] = await db.insert(t.tasks).values({
     title: str(fd.get("title")) ?? "Untitled task",
     details: str(fd.get("details")),
-    projectId: str(fd.get("projectId")),
-    assigneeId: str(fd.get("assigneeId")) ?? user.id,
+    personal,
+    // a personal task always belongs to its creator and never sits in a business project
+    projectId: personal ? null : str(fd.get("projectId")),
+    assigneeId: personal ? user.id : str(fd.get("assigneeId")) ?? user.id,
     priority: str(fd.get("priority")) ?? "normal",
     dueDate: toDate(fd.get("dueDate")),
     creatorId: user.id,
   }).returning();
-  await logActivity({ userId: user.id, action: "create", entity: "task", entityId: task.id, summary: `${user.name} created task "${task.title}"` });
+  await logActivity({ userId: user.id, action: "create", entity: "task", entityId: task.id, summary: personal ? `${user.name} added a personal task` : `${user.name} created task "${task.title}"` });
   revalidatePath("/", "layout");
 }
 
 export async function setTaskStatus(fd: FormData) {
   const user = await requireUser("projects");
   const id = String(fd.get("id")), status = String(fd.get("status"));
-  const [task] = await db.update(t.tasks).set({ status }).where(eq(t.tasks.id, id)).returning();
-  await logActivity({ userId: user.id, action: "update", entity: "task", entityId: id, summary: `${user.name} moved "${task?.title}" to ${status}` });
+  const [task] = await db.update(t.tasks).set({ status }).where(and(eq(t.tasks.id, id), visibleTasks(user.id))).returning();
+  if (!task) return;
+  await logActivity({ userId: user.id, action: "update", entity: "task", entityId: id, summary: task.personal ? `${user.name} updated a personal task` : `${user.name} moved "${task.title}" to ${status}` });
   revalidatePath("/", "layout");
 }
 
@@ -99,9 +104,9 @@ export async function deleteTask(fd: FormData) {
   const user = await requireUser("projects");
   const id = String(fd.get("id"));
   const [task] = await db.select().from(t.tasks).where(eq(t.tasks.id, id));
-  if (!task) return;
+  if (!task || (task.personal && task.creatorId !== user.id)) return;
   if (user.role === "MEMBER" && task.creatorId !== user.id) throw new Error("Members can only delete tasks they created.");
   await db.delete(t.tasks).where(eq(t.tasks.id, id));
-  await logActivity({ userId: user.id, action: "delete", entity: "task", entityId: id, summary: `${user.name} deleted task "${task.title}"`, meta: { snapshot: task } });
+  await logActivity({ userId: user.id, action: "delete", entity: "task", entityId: id, summary: task.personal ? `${user.name} deleted a personal task` : `${user.name} deleted task "${task.title}"`, meta: task.personal ? undefined : { snapshot: task } });
   revalidatePath("/", "layout");
 }

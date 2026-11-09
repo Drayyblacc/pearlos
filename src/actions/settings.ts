@@ -44,6 +44,8 @@ export async function saveSettingsAction(fd: FormData) {
     openrouter: fd.get("enable_openrouter") === "on",
   };
   s.ai.personalLocalOnly = fd.get("personal_local") === "on";
+  const list = (k: string) => String(fd.get(k) ?? "").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
+  s.ai.extraModels = { anthropic: list("extra_anthropic"), openrouter: list("extra_openrouter"), ollama: list("extra_ollama") };
   s.ai.systemPrompt = str(fd.get("system_prompt")) ?? s.ai.systemPrompt;
   await saveSettings(s);
   await logActivity({ userId: user.id, action: "update", entity: "settings", summary: "Settings updated" });

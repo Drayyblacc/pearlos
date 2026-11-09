@@ -36,7 +36,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   const [counts] = await db.select({
     clients: sql<number>`(select count(*)::int from clients where status <> 'past')`,
     projects: sql<number>`(select count(*)::int from projects where status in ('active','planning'))`,
-    openTasks: sql<number>`(select count(*)::int from tasks where status <> 'done')`,
+    openTasks: sql<number>`(select count(*)::int from tasks where status <> 'done' and personal = false)`,
   }).from(sql`(select 1) x`);
 
   const fin = showFinance ? await financeSummary() : null;

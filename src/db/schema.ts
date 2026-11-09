@@ -75,6 +75,8 @@ export const tasks = pgTable("tasks", {
   projectId: text("project_id").references(() => projects.id, { onDelete: "cascade" }),
   assigneeId: text("assignee_id").references(() => users.id, { onDelete: "set null" }),
   creatorId: text("creator_id").references(() => users.id, { onDelete: "set null" }),
+  // personal tasks are only ever visible to the person who created them
+  personal: boolean("personal").default(false).notNull(),
   createdAt: created(),
   updatedAt: updated(),
 });
@@ -118,6 +120,9 @@ export const expenses = pgTable("expenses", {
   amount: doublePrecision("amount").notNull(),
   currency: text("currency").default("GBP").notNull(),
   spentAt: timestamp("spent_at", { withTimezone: true }).defaultNow().notNull(),
+  // personal expenses belong to one person and never count in business totals
+  personal: boolean("personal").default(false).notNull(),
+  userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: created(),
 });
 

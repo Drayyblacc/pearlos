@@ -13,11 +13,11 @@ export default async function Memory({ searchParams }: { searchParams: Promise<{
   const owner = user.role === "OWNER";
   const [c] = (await db.execute(sql`select
     (select count(*) from clients)::int as clients, (select count(*) from projects)::int as projects,
-    (select count(*) from tasks)::int as tasks, (select count(*) from invoices)::int as invoices,
+    (select count(*) from tasks where personal = false or creator_id = ${user.id})::int as tasks, (select count(*) from invoices)::int as invoices,
     (select count(*) from memory_notes where scope = 'BUSINESS' or user_id = ${user.id})::int as notes,
     (select count(*) from conversations where user_id = ${user.id})::int as chats,
     (select count(*) from messages m join conversations c on c.id = m.conversation_id where c.user_id = ${user.id})::int as messages,
-    (select count(*) from expenses)::int as expenses`)) as unknown as Record<string, number>[];
+    (select count(*) from expenses where personal = false or user_id = ${user.id})::int as expenses`)) as unknown as Record<string, number>[];
   const sources = Object.entries(c).map(([label, count]) => ({ label, count }));
   const total = sources.reduce((a, s) => a + s.count, 0);
   const visible = or(eq(t.memoryNotes.scope, "BUSINESS"), eq(t.memoryNotes.userId, user.id));

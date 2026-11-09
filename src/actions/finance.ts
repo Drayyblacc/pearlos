@@ -1,7 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { eq, like, sql } from "drizzle-orm";
+import { and, eq, like, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
@@ -99,18 +99,20 @@ export async function addExpense(fd: FormData) {
   const user = await requireUser("finance");
   const amount = toNum(fd.get("amount"));
   if (!amount) return;
+  const personal = fd.get("personal") === "1";
   const [e] = await db.insert(t.expenses).values({
     description: str(fd.get("description")) ?? "Expense", category: str(fd.get("category")) ?? "general", amount,
-    spentAt: toDate(fd.get("spentAt")) ?? new Date(),
+    spentAt: toDate(fd.get("spentAt")) ?? new Date(), personal, userId: user.id,
   }).returning();
-  await logActivity({ userId: user.id, action: "create", entity: "expense", entityId: e.id, summary: `${user.name} logged expense ${e.description} (${amount.toFixed(2)})` });
+  await logActivity({ userId: user.id, action: "create", entity: "expense", entityId: e.id, summary: personal ? `${user.name} logged a personal expense` : `${user.name} logged expense ${e.description} (${amount.toFixed(2)})` });
   revalidatePath("/finance");
 }
 
 export async function deleteExpense(fd: FormData) {
   const user = await requireUser("finance");
   const id = String(fd.get("id"));
-  const [e] = await db.delete(t.expenses).where(eq(t.expenses.id, id)).returning();
-  await logActivity({ userId: user.id, action: "delete", entity: "expense", entityId: id, summary: `${user.name} deleted expense ${e?.description}`, meta: { snapshot: e } });
+  const [e] = await db.delete(t.expenses).where(and(eq(t.expenses.id, id), or(eq(t.expenses.personal, false), eq(t.expenses.userId, user.id)))).returning();
+  if (!e) return;
+  await logActivity({ userId: user.id, action: "delete", entity: "expense", entityId: id, summary: e.personal ? `${user.name} deleted a personal expense` : `${user.name} deleted expense ${e.description}`, meta: e.personal ? undefined : { snapshot: e } });
   revalidatePath("/finance");
 }

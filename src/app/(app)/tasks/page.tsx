@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
+import { visibleTasks } from "@/lib/visibility";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { Board, NewTaskForm } from "@/components/TaskBits";
@@ -12,7 +13,7 @@ export default async function Tasks({ searchParams }: { searchParams: Promise<{ 
   const all = who === "all";
   const tasks = await db.select(taskSelect).from(t.tasks).leftJoin(t.users, eq(t.users.id, t.tasks.assigneeId))
     .leftJoin(t.projects, eq(t.projects.id, t.tasks.projectId))
-    .where(all ? undefined : eq(t.tasks.assigneeId, user.id)).orderBy(t.tasks.dueDate);
+    .where(all ? visibleTasks(user.id) : and(eq(t.tasks.assigneeId, user.id), visibleTasks(user.id))).orderBy(t.tasks.dueDate);
   return (
     <>
       <PageHead eyebrow="Work" title={all ? "All tasks" : "My tasks"}>

@@ -58,6 +58,10 @@ export default async function SettingsPage() {
               <label className="check"><input type="checkbox" name="enable_ollama" defaultChecked={s.ai.enabled.ollama} /> Enable local models</label>
               <label className="check"><input type="checkbox" name="personal_local" defaultChecked={s.ai.personalLocalOnly} /> Personal chats always use the local model</label>
             </div>
+            <Field label="More Claude models people can pick (one per line)"><textarea className="textarea" name="extra_anthropic" defaultValue={s.ai.extraModels.anthropic.join("\n")} /></Field>
+            <Field label="More OpenRouter models (one per line, models ending in :free cost nothing)"><textarea className="textarea" name="extra_openrouter" defaultValue={s.ai.extraModels.openrouter.join("\n")} placeholder="for example a model id ending in :free" /></Field>
+            <Field label="More local models (installed ones are listed automatically)"><textarea className="textarea" name="extra_ollama" defaultValue={s.ai.extraModels.ollama.join("\n")} /></Field>
+            <div />
             <Field label="Assistant instructions" full><textarea className="textarea" name="system_prompt" defaultValue={s.ai.systemPrompt} style={{ minHeight: 120 }} /></Field>
           </div>
         </div>

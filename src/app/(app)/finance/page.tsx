@@ -1,6 +1,6 @@
 import Link from "next/link";
-import { desc, eq, sql } from "drizzle-orm";
-import { Plus, Trash2, Wallet, AlertTriangle, FileText, TrendingDown } from "lucide-react";
+import { and, desc, eq, sql } from "drizzle-orm";
+import { Plus, Trash2, Wallet, AlertTriangle, FileText, TrendingDown, Lock } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
@@ -11,7 +11,6 @@ import { date, money } from "@/lib/format";
 import { addExpense, deleteExpense } from "@/actions/finance";
 
 export default async function Finance({ searchParams }: { searchParams: Promise<{ kind?: string }> }) {
-  await requireUser("finance");
   const { kind = "invoice" } = await searchParams;
   const s = await getSettings();
   const fin = await financeSummary();
@@ -20,7 +19,10 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
     total: sql<number>`coalesce((select sum(quantity*unit_price) from invoice_items where invoice_id = "invoices"."id"),0)::float`,
     paid: sql<number>`coalesce((select sum(amount) from payments where invoice_id = "invoices"."id"),0)::float`,
   }).from(t.invoices).leftJoin(t.clients, eq(t.clients.id, t.invoices.clientId)).where(eq(t.invoices.kind, kind)).orderBy(desc(t.invoices.issueDate));
-  const expenses = await db.select().from(t.expenses).orderBy(desc(t.expenses.spentAt)).limit(30);
+  const user = await requireUser("finance");
+  const expenses = await db.select().from(t.expenses).where(eq(t.expenses.personal, false)).orderBy(desc(t.expenses.spentAt)).limit(30);
+  const mine = await db.select().from(t.expenses).where(and(eq(t.expenses.personal, true), eq(t.expenses.userId, user.id))).orderBy(desc(t.expenses.spentAt)).limit(50);
+  const mineMonth = mine.filter((e) => e.spentAt.getMonth() === new Date().getMonth() && e.spentAt.getFullYear() === new Date().getFullYear()).reduce((a, e) => a + e.amount, 0);
 
   return (
     <>
@@ -63,7 +65,7 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
       </div>
 
       <div className="card">
-        <div className="card-head"><span className="h2">Expenses</span></div>
+        <div className="card-head"><span className="h2">Business expenses</span></div>
         <form action={addExpense} className="row wrap" style={{ marginBottom: 14 }}>
           <input className="input" name="description" placeholder="What was it for" required style={{ flex: "2 1 200px" }} />
           <select className="select" name="category" style={{ flex: "1 1 140px" }}>
@@ -76,6 +78,28 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
         <table className="table"><tbody>
           {expenses.length === 0 && <tr><td className="empty">No expenses logged.</td></tr>}
           {expenses.map((e) => (
+            <tr key={e.id}><td>{e.description}</td><td><span className="pill">{e.category}</span></td><td className="muted">{date(e.spentAt)}</td><td className="num">{money(e.amount, e.currency)}</td>
+              <td style={{ width: 40 }}><form action={deleteExpense}><input type="hidden" name="id" value={e.id} /><button className="icon-btn"><Trash2 /></button></form></td></tr>
+          ))}
+        </tbody></table>
+      </div>
+
+      <div className="card" style={{ marginTop: 16 }}>
+        <div className="card-head"><span className="card-title"><Lock /> Personal spending</span><span className="muted">this month {money(mineMonth, s.currency)}</span></div>
+        <p className="faint" style={{ marginTop: 0 }}>Only you can see these. They never count in the business figures above.</p>
+        <form action={addExpense} className="row wrap" style={{ marginBottom: 14 }}>
+          <input type="hidden" name="personal" value="1" />
+          <input className="input" name="description" placeholder="What was it for" required style={{ flex: "2 1 200px" }} />
+          <select className="select" name="category" style={{ flex: "1 1 140px" }}>
+            {["household", "food", "transport", "family", "health", "entertainment", "savings", "other"].map((c) => <option key={c}>{c}</option>)}
+          </select>
+          <input className="input" name="amount" type="number" step="0.01" placeholder="Amount" required style={{ flex: "0 1 130px" }} />
+          <input className="input" name="spentAt" type="date" style={{ flex: "0 1 150px" }} />
+          <button className="btn"><Plus /> Add</button>
+        </form>
+        <table className="table"><tbody>
+          {mine.length === 0 && <tr><td className="empty">No personal spending logged.</td></tr>}
+          {mine.map((e) => (
             <tr key={e.id}><td>{e.description}</td><td><span className="pill">{e.category}</span></td><td className="muted">{date(e.spentAt)}</td><td className="num">{money(e.amount, e.currency)}</td>
               <td style={{ width: 40 }}><form action={deleteExpense}><input type="hidden" name="id" value={e.id} /><button className="icon-btn"><Trash2 /></button></form></td></tr>
           ))}

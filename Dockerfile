@@ -3,7 +3,7 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 COPY . .
-ARG NEXT_PUBLIC_APP_NAME=Helm
+ARG NEXT_PUBLIC_APP_NAME="Pearl OS"
 ENV NEXT_PUBLIC_APP_NAME=$NEXT_PUBLIC_APP_NAME NEXT_TELEMETRY_DISABLED=1
 RUN npm run build && npm prune --omit=dev
 
