@@ -16,6 +16,8 @@ export async function newConversation(fd: FormData) {
 export async function deleteConversation(fd: FormData) {
   const user = await requireUser("ai");
   const id = String(fd.get("id"));
+  // team chats stay on record so the owner can always review them; only the owner deletes chats
+  if (user.role !== "OWNER") redirect(`/chat/${id}`);
   const [c] = await db.delete(t.conversations).where(and(eq(t.conversations.id, id), eq(t.conversations.userId, user.id))).returning();
   if (c) await logActivity({ userId: user.id, action: "delete", entity: "chat", entityId: id, summary: `${user.name} deleted chat "${c.title}"` });
   redirect("/chat");

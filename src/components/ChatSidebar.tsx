@@ -18,7 +18,7 @@ export function ChatSidebar({ convs, activeId, owner, team }: { convs: C[]; acti
           <Link href={`/chat/${c.id}`} className={`chat-link ${c.id === activeId ? "active" : ""}`} style={{ flex: 1 }}>
             {c.scope === "PERSONAL" && <Lock size={11} style={{ marginRight: 6 }} />}{c.title}
           </Link>
-          {c.id === activeId && <form action={deleteConversation}><input type="hidden" name="id" value={c.id} /><button className="icon-btn" title="Delete chat"><Trash2 /></button></form>}
+          {c.id === activeId && owner && <form action={deleteConversation}><input type="hidden" name="id" value={c.id} /><button className="icon-btn" title="Delete chat"><Trash2 /></button></form>}
         </div>
       ))}
       {team && team.length > 0 && (
