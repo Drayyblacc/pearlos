@@ -29,6 +29,15 @@ export async function resolveProvider(user: User, scope: "PERSONAL" | "BUSINESS"
   return { provider: p, model, forced: scope === "PERSONAL" && s.ai.personalLocalOnly };
 }
 
+/** Saved in the chat so a failed reply does not look like it vanished after a reload. */
+export const FAILED_PREFIX = "No answer: ";
+function friendlyError(e: Error, provider: Provider) {
+  const m = e.message || String(e);
+  if (provider === "ollama" && /fetch failed|ECONNREFUSED|ENOTFOUND|socket/i.test(m)) return "Local AI is not reachable. Open the Ollama app on this computer, then send your message again.";
+  if (/abort|timeout/i.test(m)) return "The model took longer than 3 minutes and was stopped. Try a smaller local model, or switch this chat to Claude.";
+  return m;
+}
+
 export async function runAgent(opts: { user: User; conversationId: string; text: string; provider?: Provider; model?: string }) {
   const { user, conversationId, text } = opts;
   const [conv] = await db.select().from(t.conversations).where(eq(t.conversations.id, conversationId));
@@ -47,7 +56,7 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
   }
 
   const history = await db.select().from(t.messages).where(eq(t.messages.conversationId, conversationId)).orderBy(asc(t.messages.createdAt));
-  const turns: Turn[] = history.slice(-30).map((m) => (m.role === "user" ? { role: "user", content: m.content } : { role: "assistant", content: m.content }));
+  const turns: Turn[] = history.filter((m) => !(m.role === "assistant" && m.content.startsWith(FAILED_PREFIX))).slice(-30).map((m) => (m.role === "user" ? { role: "user", content: m.content } : { role: "assistant", content: m.content }));
 
   const memories = await searchMemory(user, text, 10);
   const system = [
@@ -63,6 +72,8 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
   let tokensIn = 0, tokensOut = 0, cost = 0, costKnown = true, finalText = "";
   const used: string[] = [];
 
+  let failed = "";
+  try {
   for (let round = 0; round < 6; round++) {
     const r = await chat({ provider, model, system, turns, tools, signal: AbortSignal.timeout(180_000) });
     tokensIn += r.tokensIn; tokensOut += r.tokensOut;
@@ -76,9 +87,12 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
     }
     if (round === 5) finalText = r.text || "I stopped after several tool steps. Ask me to continue if needed.";
   }
+  } catch (e) {
+    failed = friendlyError(e as Error, provider);
+  }
 
   const [saved] = await db.insert(t.messages).values({
-    conversationId, role: "assistant", content: finalText || "(no answer)", provider, model,
+    conversationId, role: "assistant", content: failed ? `${FAILED_PREFIX}${failed}` : finalText || "(no answer)", provider, model,
     tokensIn, tokensOut, costUsd: costKnown ? cost : null,
   }).returning();
   await db.update(t.conversations).set({ updatedAt: new Date() }).where(eq(t.conversations.id, conversationId));

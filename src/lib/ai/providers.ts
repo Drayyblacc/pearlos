@@ -89,7 +89,9 @@ async function openAiCompatibleChat({ provider, model, system, turns, tools, sig
     headers.authorization = `Bearer ${orKey}`;
     headers["x-title"] = process.env.NEXT_PUBLIC_APP_NAME || "Pearl OS";
   }
-  const messages: unknown[] = [{ role: "system", content: system }];
+  // qwen3 writes a long hidden reasoning block before every answer; on a laptop that costs 10 to 40 seconds, so switch it off
+  const noThink = !isOR && /qwen3/i.test(model);
+  const messages: unknown[] = [{ role: "system", content: noThink ? `${system}\n/no_think` : system }];
   for (const t of turns) {
     if (t.role === "user") messages.push({ role: "user", content: t.content });
     else if (t.role === "assistant")

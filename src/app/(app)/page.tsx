@@ -7,9 +7,10 @@ import { canOpen, isOwner } from "@/lib/permissions";
 import { getSettings } from "@/lib/settings";
 import { financeSummary } from "@/lib/finance";
 import { money, date, ago } from "@/lib/format";
-import { Gauge, Bars, Ring, FlowGraphic } from "@/components/Visuals";
+import { Gauge, Bars, Ring } from "@/components/Visuals";
+import { DataRiver } from "@/components/DataRiver";
+import { dataFlow } from "@/lib/dataflow";
 import { setDefaultProvider } from "@/actions/settings";
-import { providerConfigured } from "@/lib/ai/providers";
 import { Act } from "@/components/Act";
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
@@ -41,13 +42,13 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   }).from(sql`(select 1) x`);
 
   const fin = showFinance ? await financeSummary() : null;
-  const conn = { anthropic: await providerConfigured("anthropic"), openrouter: await providerConfigured("openrouter") };
   const recent = owner
     ? await db.select({ id: t.activityLog.id, summary: t.activityLog.summary, at: t.activityLog.createdAt, actor: t.activityLog.actorType })
         .from(t.activityLog).orderBy(desc(t.activityLog.createdAt)).limit(7)
     : [];
 
   const local = s.ai.defaultProvider === "ollama";
+  const flow = await dataFlow(user.id);
   const budget = owner ? s.aiMonthlyBudget : (user.monthlyAiCap ?? s.aiMonthlyBudget);
   const target = s.monthlyTarget || 1;
   const thisMonthIncome = fin?.months.at(-1)?.income ?? 0;
@@ -87,20 +88,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
         </div>
       </div>
 
-      {owner && (
-        <div className="card" style={{ marginBottom: 16 }}>
-          <div className="card-head">
-            <span className="eyebrow">Where your data goes</span>
-            <Link href="/settings" className="btn sm ghost">Configure</Link>
-          </div>
-          <FlowGraphic local={local} targets={[
-            { label: `Claude API${conn.anthropic ? "" : " (no key)"}`, active: s.ai.enabled.anthropic && conn.anthropic },
-            { label: `OpenRouter${conn.openrouter ? "" : " (no key)"}`, active: s.ai.enabled.openrouter && conn.openrouter },
-            { label: "Local model on server", active: s.ai.enabled.ollama },
-            { label: "Google mail and calendar", active: true },
-          ]} />
-        </div>
-      )}
+      <div style={{ marginBottom: 16 }}><DataRiver data={flow} canSwitch={owner} /></div>
 
       <div className="eyebrow" style={{ marginTop: 26 }}>Your business, in focus</div>
       <div className="page-head">

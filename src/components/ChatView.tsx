@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square } from "lucide-react";
 
 type Msg = { id: string; role: string; content: string; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
@@ -26,6 +27,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   conversationId: string; initial: Msg[]; scope: "PERSONAL" | "BUSINESS"; providers: ProviderOpt[]; defaultProvider: string; forcedLocal: boolean; readOnly?: boolean; userName: string;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(initial);
+  const router = useRouter();
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -79,7 +81,8 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Request failed");
       setMsgs((m) => [...m, j.message]);
-      say(j.message.content);
+      if (!j.message.content.startsWith("No answer: ")) say(j.message.content);
+      router.refresh(); // updates the chat title in the list on the left
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -141,7 +144,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
           </div>
         )}
         {msgs.map((m) => (
-          <div key={m.id} className={`msg ${m.role}`}>
+          <div key={m.id} className={`msg ${m.role}${m.role === "assistant" && m.content.startsWith("No answer: ") ? " failed" : ""}`}>
             {m.role === "assistant" && (
               <div className="meta">
                 {m.provider === "ollama" ? <Cpu size={12} /> : <Cloud size={12} />} {m.model}
