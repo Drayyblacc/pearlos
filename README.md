@@ -12,7 +12,8 @@ A private business operating system for running a company with a team: clients, 
 | Finance | Quotes and invoices with line items, deposits, payments, part payments, overdue tracking, expenses, print or save as PDF |
 | Chat | Assistant that reads and updates your real business data through tools, voice input, spoken replies, per message cost |
 | Memory | Shared business notes and private owner notes the assistant always draws on, visual memory map |
-| Inbox and Calendar | Each person connects their own Google account; read mail, send mail, view and add events |
+| Inbox | Each person connects their own mailboxes: 20i, cPanel and other IMAP webmail, plus Gmail. Read, search, folders, attachments, reply in thread, send with attachments, copy saved to Sent. Email HTML is sandboxed and tracking images are blocked until you allow them |
+| Calendar | Google Calendar: view and add events |
 | Team | Add people, set role, choose which areas each person can open, limit AI providers and monthly AI spend, suspend, reset password, sign out all devices |
 | Activity log | Every sign in, change, email sent and AI action, with before and after details, filter and CSV export. Owner only |
 | Settings | Company details for invoices, currency, targets, AI models and privacy mode. Owner only |
@@ -82,6 +83,19 @@ cd /opt/helm && git pull && docker compose up -d --build
 ```
 
 Database changes are applied automatically when the app starts.
+
+## Try it on your own computer
+
+Needs Node 20 or newer. No database install required, one is built in.
+
+```sh
+npm install
+npm run local
+```
+
+Open http://localhost:3000 and create the owner account. Data is kept in the `.local` folder. If Ollama is running on the same computer, the local AI works straight away (`ollama pull qwen3:8b`). To use cloud AI locally, create a `.env` file with your API keys.
+
+After code changes run `npm run local -- --build`.
 
 ## Development
 

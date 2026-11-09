@@ -194,3 +194,20 @@ export type Project = typeof projects.$inferSelect;
 export type Task = typeof tasks.$inferSelect;
 export type Invoice = typeof invoices.$inferSelect;
 export type InvoiceItem = typeof invoiceItems.$inferSelect;
+
+/** IMAP and SMTP mailboxes (20i, cPanel and similar). Passwords are encrypted at rest. */
+export const mailAccounts = pgTable("mail_accounts", {
+  id: id(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  label: text("label").notNull(),
+  email: text("email").notNull(),
+  username: text("username").notNull(),
+  passwordEnc: text("password_enc").notNull(),
+  imapHost: text("imap_host").notNull(),
+  imapPort: integer("imap_port").default(993).notNull(),
+  smtpHost: text("smtp_host").notNull(),
+  smtpPort: integer("smtp_port").default(465).notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+export type MailAccount = typeof mailAccounts.$inferSelect;

@@ -5,6 +5,7 @@ import type { User } from "@/db/schema";
 import { canOpen, type Module } from "@/lib/permissions";
 import { logActivity } from "@/lib/log";
 import { financeSummary } from "@/lib/finance";
+import { listMessages, mailAccountFor, myMailAccounts, readMessage } from "@/lib/mail";
 import type { ToolDef } from "./providers";
 
 type Ctx = { user: User; scope: "PERSONAL" | "BUSINESS" };
@@ -106,6 +107,36 @@ const TOOLS: Tool[] = [
         paid: sql<number>`coalesce((select sum(amount) from payments where invoice_id = "invoices"."id"),0)`,
       }).from(t.invoices).leftJoin(t.clients, eq(t.clients.id, t.invoices.clientId))
         .where(status ? eq(t.invoices.status, String(status)) : undefined).orderBy(desc(t.invoices.issueDate)).limit(50),
+  },
+  {
+    name: "search_mail", module: "inbox",
+    description: "Search the user's connected mailboxes (inbox) by sender, subject or text. Empty query returns the latest messages.",
+    parameters: { type: "object", properties: { query: { type: "string" } } },
+    run: async ({ query }, { user }) => {
+      const accs = await myMailAccounts(user.id);
+      if (!accs.length) return { error: "No mailbox connected. The user can add one in Inbox." };
+      const out = [];
+      for (const a of accs) {
+        try {
+          const rows = await listMessages(a, "INBOX", s(query) || undefined, 15);
+          out.push(...rows.map((r) => ({ accountId: a.id, mailbox: a.email, uid: r.uid, from: r.from, subject: r.subject, date: r.date, read: r.seen })));
+        } catch (e) { out.push({ mailbox: a.email, error: (e as Error).message }); }
+      }
+      return out;
+    },
+  },
+  {
+    name: "read_mail", module: "inbox",
+    description: "Read the full text of one email found with search_mail.",
+    parameters: { type: "object", properties: { accountId: { type: "string" }, uid: { type: "number" } }, required: ["accountId", "uid"] },
+    run: async ({ accountId, uid }, { user }) => {
+      const a = await mailAccountFor(user.id, String(accountId));
+      if (!a) return { error: "Mailbox not found" };
+      const m = await readMessage(a, "INBOX", Number(uid));
+      if (!m) return { error: "Message not found" };
+      await logActivity({ userId: user.id, actorType: "AI", action: "view", entity: "email", summary: `AI read the email "${m.subject}" for ${user.name}` });
+      return { from: m.from, to: m.to, date: m.date, subject: m.subject, text: m.text.slice(0, 6000), attachments: m.attachments.map((x) => x.filename) };
+    },
   },
   {
     name: "remember", module: "ai",

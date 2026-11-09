@@ -1,0 +1,69 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { redirect } from "next/navigation";
+import { and, eq } from "drizzle-orm";
+import { db, t } from "@/db";
+import { requireUser } from "@/lib/auth";
+import { logActivity } from "@/lib/log";
+import { encrypt } from "@/lib/crypto";
+import { mailAccountFor, sendMail, testMailAccount } from "@/lib/mail";
+import { str } from "@/lib/format";
+
+export type MailState = { error?: string; values?: Record<string, string> } | undefined;
+
+export async function addMailAccount(_: MailState, fd: FormData): Promise<MailState> {
+  const user = await requireUser("inbox");
+  const email = (str(fd.get("email")) ?? "").toLowerCase();
+  const password = String(fd.get("password") ?? "");
+  const domain = email.split("@")[1] ?? "";
+  const fill = (v: string | null) => (v ?? "").replace("{domain}", domain);
+  const acc = {
+    label: str(fd.get("label")) ?? user.name,
+    email,
+    username: str(fd.get("username")) ?? email,
+    imapHost: fill(str(fd.get("imapHost"))),
+    imapPort: Number(fd.get("imapPort")) || 993,
+    smtpHost: fill(str(fd.get("smtpHost"))),
+    smtpPort: Number(fd.get("smtpPort")) || 465,
+  };
+  const values = { label: str(fd.get("label")) ?? "", email, username: str(fd.get("username")) ?? "", preset: str(fd.get("preset")) ?? "custom" };
+  if (!email.includes("@") || !password || !acc.imapHost || !acc.smtpHost) return { error: "Email, password and both servers are required.", values };
+  try {
+    await testMailAccount(acc, password);
+  } catch (e) {
+    return { error: (e as Error).message, values };
+  }
+  const [row] = await db.insert(t.mailAccounts).values({ ...acc, userId: user.id, passwordEnc: encrypt(password) }).returning();
+  await logActivity({ userId: user.id, action: "create", entity: "email", entityId: row.id, summary: `${user.name} connected mailbox ${email}` });
+  redirect(`/inbox?src=${row.id}`);
+}
+
+export async function removeMailAccount(fd: FormData) {
+  const user = await requireUser("inbox");
+  const id = String(fd.get("id"));
+  const [row] = await db.delete(t.mailAccounts).where(and(eq(t.mailAccounts.id, id), eq(t.mailAccounts.userId, user.id))).returning();
+  if (row) await logActivity({ userId: user.id, action: "delete", entity: "email", entityId: id, summary: `${user.name} removed mailbox ${row.email}` });
+  revalidatePath("/inbox");
+}
+
+export async function sendFromMailbox(_: MailState, fd: FormData): Promise<MailState> {
+  const user = await requireUser("inbox");
+  const acc = await mailAccountFor(user.id, String(fd.get("accountId")));
+  if (!acc) return { error: "Mailbox not found." };
+  const to = str(fd.get("to")), subject = str(fd.get("subject")) ?? "", text = str(fd.get("body")) ?? "";
+  const values = { to: to ?? "", cc: str(fd.get("cc")) ?? "", subject, body: text };
+  if (!to) return { error: "Add a recipient.", values };
+  const files = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
+  if (files.reduce((a, f) => a + f.size, 0) > 20 * 1024 * 1024) return { error: "Attachments are limited to 20 MB in total. Please attach the files again.", values };
+  const attachments = await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()) })));
+  try {
+    await sendMail(acc, {
+      to, cc: str(fd.get("cc")) ?? undefined, subject, text, attachments,
+      inReplyTo: str(fd.get("inReplyTo")) ?? undefined, references: str(fd.get("references")) ?? undefined,
+    });
+  } catch (e) {
+    return { error: `Send failed: ${(e as Error).message}. Please attach any files again.`, values };
+  }
+  await logActivity({ userId: user.id, action: "create", entity: "email", summary: `${user.name} sent an email from ${acc.email} to ${to}: "${subject}"`, meta: { from: acc.email, to, subject, body: text, attachments: files.map((f) => f.name) } });
+  redirect(`/inbox?src=${acc.id}&sent=1`);
+}
