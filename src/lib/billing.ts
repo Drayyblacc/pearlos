@@ -1,0 +1,124 @@
+import "server-only";
+import { and, desc, eq, gt, inArray, isNotNull, like, lte, sql } from "drizzle-orm";
+import { db, t } from "@/db";
+import { getSettings } from "./settings";
+import { loadInvoice } from "./invoice";
+import { logActivity } from "./log";
+import { createPaymentLink, deactivateLink, paidThroughLink, stripeConfigured } from "./stripe";
+import { notify } from "./notify";
+import { money, date } from "./format";
+
+export async function nextInvoiceNumber(kind: "invoice" | "quote") {
+  const s = await getSettings();
+  const prefix = (kind === "quote" ? "QUO" : s.invoicePrefix) + new Date().getFullYear();
+  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(t.invoices).where(like(t.invoices.number, `${prefix}%`));
+  return prefix + String(r.n + 1).padStart(3, "0");
+}
+
+/** Creates (or reuses) the Stripe payment link for what is still owed. */
+export async function ensurePaymentLink(invoiceId: string) {
+  const inv = await loadInvoice(invoiceId);
+  if (!inv) throw new Error("Invoice not found");
+  if (inv.i.stripeLinkUrl) return inv.i.stripeLinkUrl;
+  const due = inv.i.depositPercent && inv.paid === 0 ? (inv.total * inv.i.depositPercent) / 100 : inv.balance;
+  if (due <= 0) throw new Error("Nothing left to pay on this invoice");
+  const link = await createPaymentLink(inv.i, due, inv.client?.name);
+  await db.update(t.invoices).set({ stripeLinkId: link.id, stripeLinkUrl: link.url }).where(eq(t.invoices.id, invoiceId));
+  await logActivity({ actorType: "SYSTEM", action: "create", entity: "invoice", entityId: invoiceId, summary: `Stripe payment link created for ${inv.i.number} (${money(due, inv.i.currency)})` });
+  return link.url;
+}
+
+/** Puts the invoice email in the approval queue. Sending still needs a click. */
+export async function draftInvoiceEmail(invoiceId: string, kind: "invoice" | "reminder") {
+  const s = await getSettings();
+  const inv = await loadInvoice(invoiceId);
+  if (!inv || !inv.client?.email) return null;
+  let link = inv.i.stripeLinkUrl;
+  if (!link && (await stripeConfigured())) { try { link = await ensurePaymentLink(invoiceId); } catch { link = null; } }
+  const cur = inv.i.currency;
+  const lines = inv.items.map((x) => `- ${x.description}: ${money(x.quantity * x.unitPrice, cur)}`).join("\n");
+  const owed = inv.i.depositPercent && inv.paid === 0 ? (inv.total * inv.i.depositPercent) / 100 : inv.balance;
+  const first = inv.client.name.split(" ")[0];
+  const body = kind === "invoice"
+    ? `Hi ${first},\n\nPlease find invoice ${inv.i.number} below.\n\n${lines}\n\nTotal: ${money(inv.total, cur)}${inv.i.depositPercent ? `\nDeposit due now (${inv.i.depositPercent}%): ${money(owed, cur)}` : ""}\nDue by: ${date(inv.i.dueDate)}\n\n${link ? `Pay securely by card: ${link}\n\n` : ""}${s.company.bankDetails ? `Or by bank transfer:\n${s.company.bankDetails}\nReference: ${inv.i.number}\n\n` : ""}Any questions, just reply to this email.\n\nThank you.`
+    : `Hi ${first},\n\nA friendly reminder that invoice ${inv.i.number} for ${money(inv.total, cur)} was due on ${date(inv.i.dueDate)}, and ${money(inv.balance, cur)} is still outstanding.\n\n${link ? `You can pay by card here: ${link}\n\n` : ""}${s.company.bankDetails ? `Bank transfer details:\n${s.company.bankDetails}\nReference: ${inv.i.number}\n\n` : ""}If you have already paid, thank you, and please ignore this message.\n\nKind regards`;
+  const [item] = await db.insert(t.queueItems).values({
+    source: kind, status: "drafted", externalId: `${kind}:${invoiceId}:${new Date().toISOString().slice(0, 10)}`,
+    fromName: inv.client.name, fromEmail: inv.client.email, subject: `${kind === "invoice" ? "Invoice" : "Reminder"} ${inv.i.number}`,
+    body: `${kind === "invoice" ? "Invoice ready to send" : "Payment reminder ready to send"} for ${inv.client.name}.`,
+    clientId: inv.client.id, invoiceId, category: "billing or payment", urgency: kind === "reminder" ? "high" : "normal",
+    summary: kind === "invoice" ? `Send invoice ${inv.i.number} (${money(inv.total, cur)})` : `Chase ${money(inv.balance, cur)} overdue on ${inv.i.number}`,
+    draftTo: inv.client.email, draftSubject: `${kind === "invoice" ? "Invoice" : "Payment reminder:"} ${inv.i.number} from ${s.company.name}`, draftBody: body,
+  }).returning();
+  return item;
+}
+
+/** Monthly and yearly plans that are due become invoices, and their emails wait for approval. */
+export async function runPlans() {
+  const due = await db.select().from(t.plans).where(and(eq(t.plans.active, true), lte(t.plans.nextDate, new Date())));
+  const made: string[] = [];
+  for (const p of due) {
+    const [client] = await db.select().from(t.clients).where(eq(t.clients.id, p.clientId));
+    const number = await nextInvoiceNumber("invoice");
+    const [inv] = await db.insert(t.invoices).values({
+      number, clientId: p.clientId, currency: p.currency, status: "sent", planId: p.id,
+      issueDate: new Date(), dueDate: new Date(Date.now() + p.dueDays * 864e5),
+      notes: `${p.interval === "yearly" ? "Yearly" : "Monthly"} plan: ${p.description}`,
+    }).returning();
+    await db.insert(t.invoiceItems).values({ invoiceId: inv.id, description: p.description, quantity: p.quantity, unitPrice: p.amount });
+    const next = new Date(p.nextDate);
+    if (p.interval === "yearly") next.setFullYear(next.getFullYear() + 1); else next.setMonth(next.getMonth() + 1);
+    await db.update(t.plans).set({ nextDate: next }).where(eq(t.plans.id, p.id));
+    await draftInvoiceEmail(inv.id, "invoice");
+    await logActivity({ actorType: "SYSTEM", action: "create", entity: "invoice", entityId: inv.id, summary: `Plan "${p.description}" raised ${number} for ${client?.name ?? "a client"}` });
+    made.push(`${number} ${client?.name ?? ""} ${money(p.amount * p.quantity, p.currency)}`);
+  }
+  return made;
+}
+
+/** Records Stripe payments against invoices and closes paid links. */
+export async function checkPayments() {
+  if (!(await stripeConfigured())) return { checked: 0, paid: [] as string[], skipped: "Stripe is not connected" };
+  const open = await db.select().from(t.invoices).where(and(isNotNull(t.invoices.stripeLinkId), inArray(t.invoices.status, ["sent", "part_paid", "overdue", "draft"])));
+  const paid: string[] = [];
+  for (const inv of open) {
+    const sessions = await paidThroughLink(inv.stripeLinkId!);
+    const known = await db.select({ method: t.payments.method }).from(t.payments).where(eq(t.payments.invoiceId, inv.id));
+    for (const s of sessions) {
+      const tag = `Stripe ${s.id}`;
+      if (known.some((k) => k.method === tag)) continue;
+      await db.insert(t.payments).values({ invoiceId: inv.id, amount: s.amount, method: tag, paidAt: s.paidAt });
+      paid.push(`${inv.number}: ${money(s.amount, inv.currency)}`);
+    }
+    const full = await loadInvoice(inv.id);
+    if (full && sessions.length) {
+      const status = full.balance <= 0.005 ? "paid" : "part_paid";
+      // a deposit link is used once; a new link is made for the balance when it is chased
+      await db.update(t.invoices).set({ status, ...(status === "part_paid" || status === "paid" ? { stripeLinkId: null, stripeLinkUrl: null } : {}) }).where(eq(t.invoices.id, inv.id));
+      try { await deactivateLink(inv.stripeLinkId!); } catch {}
+    }
+  }
+  if (paid.length) {
+    await logActivity({ actorType: "SYSTEM", action: "create", entity: "payment", summary: `Stripe payments recorded: ${paid.join(", ")}` });
+    await notify("Payment received", paid.join("\n"));
+  }
+  return { checked: open.length, paid };
+}
+
+/** Overdue invoices get a reminder draft, at most once a week each. */
+export async function chaseOverdue() {
+  const rows = await db.select().from(t.invoices).where(and(eq(t.invoices.kind, "invoice"), inArray(t.invoices.status, ["sent", "part_paid", "overdue"]), lte(t.invoices.dueDate, new Date())));
+  const drafted: string[] = [];
+  for (const inv of rows) {
+    const full = await loadInvoice(inv.id);
+    if (!full || full.balance <= 0.005) continue;
+    if (inv.status !== "overdue") await db.update(t.invoices).set({ status: "overdue" }).where(eq(t.invoices.id, inv.id));
+    const [recent] = await db.select({ id: t.queueItems.id }).from(t.queueItems)
+      .where(and(eq(t.queueItems.invoiceId, inv.id), eq(t.queueItems.source, "reminder"), gt(t.queueItems.createdAt, new Date(Date.now() - 7 * 864e5)))).orderBy(desc(t.queueItems.createdAt));
+    if (recent) continue;
+    const item = await draftInvoiceEmail(inv.id, "reminder");
+    if (item) drafted.push(`${inv.number} (${full.client?.name}): ${money(full.balance, inv.currency)}`);
+  }
+  if (drafted.length) await notify(`${drafted.length} overdue ${drafted.length === 1 ? "invoice" : "invoices"}: reminders drafted`, drafted.join("\n") + "\n\nApprove them in Pearl OS, Approvals.");
+  return drafted;
+}

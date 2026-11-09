@@ -12,9 +12,21 @@ export const SECRET_FIELDS = {
   FISH_AUDIO_VOICE_ID: { label: "Fish Audio voice ID", group: "fish", hint: "Optional, the voice to use" },
   GOOGLE_CLIENT_ID: { label: "Google OAuth client ID", group: "google", hint: "console.cloud.google.com, Credentials" },
   GOOGLE_CLIENT_SECRET: { label: "Google OAuth client secret", group: "google", hint: "Same place as the client ID" },
+  TELEGRAM_BOT_TOKEN: { label: "Telegram bot token", group: "telegram", hint: "Message @BotFather, /newbot" },
+  TELEGRAM_CHAT_ID: { label: "Telegram chat ID", group: "telegram", hint: "Message your bot, then press Test to find it" },
+  TWILIO_ACCOUNT_SID: { label: "Twilio account SID", group: "whatsapp", hint: "console.twilio.com" },
+  TWILIO_AUTH_TOKEN: { label: "Twilio auth token", group: "whatsapp", hint: "console.twilio.com" },
+  TWILIO_WHATSAPP_FROM: { label: "WhatsApp sender number", group: "whatsapp", hint: "Twilio WhatsApp number, e.g. +14155238886" },
+  WHATSAPP_TO: { label: "Your WhatsApp number", group: "whatsapp", hint: "With country code, e.g. +447..." },
+  STRIPE_SECRET_KEY: { label: "Stripe secret key", group: "stripe", hint: "dashboard.stripe.com, Developers, API keys (sk_live or sk_test)" },
+  SUPABASE_URL: { label: "Supabase project address", group: "leads", hint: "e.g. https://xxxx.supabase.co" },
+  SUPABASE_SERVICE_KEY: { label: "Supabase secret key", group: "leads", hint: "Project settings, API keys, secret key (reads the leads table)" },
+  TWENTYI_API_KEY: { label: "20i general API key", group: "twentyi", hint: "20i reseller panel, Reseller API" },
+  BRAVE_API_KEY: { label: "Brave Search API key", group: "web", hint: "api-dashboard.search.brave.com (free tier)" },
+  TAVILY_API_KEY: { label: "Tavily API key", group: "web", hint: "tavily.com (free tier); used if no Brave key" },
 } as const;
 export type SecretName = keyof typeof SECRET_FIELDS;
-const PLAIN: SecretName[] = ["OLLAMA_URL", "FISH_AUDIO_VOICE_ID"]; // not sensitive, may be shown in full
+const PLAIN: SecretName[] = ["OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL"]; // not sensitive, may be shown in full
 
 let cache: { at: number; values: Partial<Record<SecretName, string>> } | null = null;
 

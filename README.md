@@ -14,6 +14,12 @@ A private business operating system for running a company with a team: clients, 
 | Memory | Shared business notes and private owner notes the assistant always draws on, visual memory map |
 | Inbox | Each person connects their own mailboxes: 20i, cPanel and other IMAP webmail, plus Gmail. Read, search, folders, attachments, reply in thread, send with attachments, copy saved to Sent. Email HTML is sandboxed and tracking images are blocked until you allow them |
 | Calendar | Google Calendar: view and add events |
+| Approvals (inbox agent) | Watches the mailboxes you choose and website leads from Supabase, sorts each message (service, urgency, spam), links or creates the client, drafts a reply from your Memory notes tagged pricing, help or faq. Nothing is sent until you approve. Edit, redraft with an instruction, dismiss, mark spam or turn into a task |
+| Routines | Background jobs on UK time, each with an on switch, schedule and Run now: inbox agent, Stripe payment check, monthly and yearly plans, overdue chase, morning brief, weekly report, 20i domain renewals |
+| Alerts | Telegram, WhatsApp (Twilio) and email: new enquiries, morning brief, weekly report, payments, overdue |
+| Billing | Stripe payment link per invoice, payments recorded automatically, recurring plans raise invoices, invoice and reminder emails wait in Approvals |
+| Hosting | 20i Reseller API, read only: hosting packages and domains by expiry |
+| Web | The assistant can search the web (Brave or Tavily key) and read public pages; private network addresses are refused |
 | Team | Add people, set role, choose which areas each person can open, limit AI providers and monthly AI spend, suspend, reset password, sign out all devices |
 | Activity log | Every sign in, change, email sent and AI action, with before and after details, filter and CSV export. Owner only |
 | Settings | Company details for invoices, currency, targets, AI models and privacy mode. Owner only |

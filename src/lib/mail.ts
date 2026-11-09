@@ -119,8 +119,16 @@ export async function getAttachment(a: MailAccount, folder: string, uid: number,
   });
 }
 
+export function withSignature(a: Pick<MailAccount, "signature">, text: string) {
+  const sig = a.signature?.trim();
+  if (!sig || text.includes(sig)) return text;
+  // keep the signature above any quoted earlier message
+  const quoteAt = text.search(/\n\s*On .{4,120} wrote:\n/);
+  return quoteAt > -1 ? `${text.slice(0, quoteAt).trimEnd()}\n\n${sig}\n${text.slice(quoteAt)}` : `${text.trimEnd()}\n\n${sig}`;
+}
+
 export async function sendMail(a: MailAccount, msg: { to: string; cc?: string; subject: string; text: string; inReplyTo?: string; references?: string | string[]; attachments?: { filename: string; content: Buffer }[] }) {
-  const mail = { from: `${a.label} <${a.email}>`, ...msg };
+  const mail = { from: `${a.label} <${a.email}>`, ...msg, text: withSignature(a, msg.text) };
   const info = await smtp(a).sendMail(mail);
   // keep a copy in the Sent folder so it also shows in webmail
   try {
@@ -138,4 +146,35 @@ function htmlToText(html: string) {
   return html.replace(/<(style|script)[\s\S]*?<\/\1>/gi, "").replace(/<br\s*\/?>(?!\n)/gi, "\n").replace(/<\/(p|div|tr|li|h\d)>/gi, "\n")
     .replace(/<[^>]+>/g, "").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&#39;|&apos;/g, "'").replace(/&quot;/g, '"')
     .replace(/\n{3,}/g, "\n\n").trim();
+}
+
+export type NewMail = { uid: number; messageId: string | null; references: string | null; fromName: string; fromEmail: string; subject: string; text: string; date: Date | null };
+
+/**
+ * New mail for the inbox agent. The first check after a mailbox is watched only records where the inbox
+ * stands, so years of old mail are never processed; from then on every message that arrives is returned once.
+ */
+export async function fetchNewMail(a: MailAccount, max = 25): Promise<{ mail: NewMail[]; lastUid: number; uidValidity: string }> {
+  return withImap(a, async (c) => {
+    const box = await c.mailboxOpen("INBOX", { readOnly: true });
+    const validity = String(box.uidValidity);
+    const top = Number(box.uidNext) - 1;
+    if (a.lastUid == null || a.uidValidity !== validity) return { mail: [], lastUid: top, uidValidity: validity };
+    if (top <= a.lastUid) return { mail: [], lastUid: a.lastUid, uidValidity: validity };
+    const out: NewMail[] = [];
+    for await (const m of c.fetch(`${a.lastUid + 1}:*`, { uid: true, source: true }, { uid: true })) {
+      if (m.uid <= a.lastUid || !m.source) continue;
+      const p = await simpleParser(m.source);
+      const html = typeof p.html === "string" ? p.html : "";
+      out.push({
+        uid: m.uid, messageId: p.messageId ?? null,
+        references: [...(Array.isArray(p.references) ? p.references : p.references ? [p.references] : []), p.messageId].filter(Boolean).join(" ") || null,
+        fromName: p.from?.value?.[0]?.name || "", fromEmail: (p.from?.value?.[0]?.address || "").toLowerCase(),
+        subject: p.subject ?? "(no subject)", text: (p.text || htmlToText(html)).slice(0, 20000), date: p.date ?? null,
+      });
+      if (out.length >= max) break;
+    }
+    const newest = out.length ? Math.max(...out.map((x) => x.uid)) : a.lastUid;
+    return { mail: out, lastUid: newest, uidValidity: validity };
+  });
 }

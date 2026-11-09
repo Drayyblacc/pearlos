@@ -8,6 +8,16 @@ export type AppSettings = {
   invoicePrefix: string;
   monthlyTarget: number;
   aiMonthlyBudget: number;
+  alerts: { telegram: boolean; whatsapp: boolean; email: boolean; emailTo: string; emailFromAccountId: string };
+  agent: {
+    // instructions the inbox agent follows when it sorts mail and drafts replies
+    instructions: string;
+    // used for website leads and invoice emails, which do not arrive through a mailbox
+    defaultSendAccountId: string;
+    provider: "" | "ollama" | "anthropic" | "openrouter";
+    model: string;
+    alertOn: "all" | "high" | "none";
+  };
   ai: {
     defaultProvider: "ollama" | "anthropic" | "openrouter";
     models: { ollama: string; anthropic: string; openrouter: string };
@@ -26,6 +36,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoicePrefix: "INV",
   monthlyTarget: 10000,
   aiMonthlyBudget: 50,
+  alerts: { telegram: true, whatsapp: true, email: true, emailTo: "", emailFromAccountId: "" },
+  agent: {
+    instructions:
+      "Reply as the business, warm and brief, in British English. Answer what was asked using only the prices and facts in the notes. If a price or fact is not in the notes, say we will confirm it and do not guess. Offer a short call when the request is a new project. Never promise dates, discounts or refunds.",
+    defaultSendAccountId: "",
+    provider: "",
+    model: "",
+    alertOn: "all",
+  },
   ai: {
     defaultProvider: "anthropic",
     models: {
@@ -48,6 +67,8 @@ export async function getSettings(): Promise<AppSettings> {
     ...DEFAULT_SETTINGS,
     ...v,
     company: { ...DEFAULT_SETTINGS.company, ...v.company },
+    alerts: { ...DEFAULT_SETTINGS.alerts, ...v.alerts },
+    agent: { ...DEFAULT_SETTINGS.agent, ...v.agent },
     ai: {
       ...DEFAULT_SETTINGS.ai,
       ...v.ai,

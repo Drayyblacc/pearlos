@@ -5,7 +5,9 @@ import { requireUser } from "@/lib/auth";
 import { loadInvoice } from "@/lib/invoice";
 import { PageHead, Status } from "@/components/ui";
 import { date, money } from "@/lib/format";
-import { setInvoiceStatus, recordPayment, deleteInvoice, convertQuote } from "@/actions/finance";
+import { setInvoiceStatus, recordPayment, deleteInvoice, convertQuote, queueInvoiceEmail } from "@/actions/finance";
+import { PaymentLinkButton } from "@/components/BillingBits";
+import { Send } from "lucide-react";
 
 export default async function InvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser("finance");
@@ -49,6 +51,20 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               {["draft", "sent", "part_paid", "paid", "void"].map((st) => <button key={st} name="status" value={st} className={`btn sm ${i.status === st ? "primary" : ""}`}>{st.replace("_", " ")}</button>)}
             </form>
           </div>
+          {i.kind === "invoice" && inv.balance > 0 && (
+            <div className="card">
+              <div className="card-head"><span className="h2">Get paid</span></div>
+              <div className="stack" style={{ gap: 10 }}>
+                <PaymentLinkButton id={i.id} url={i.stripeLinkUrl} />
+                <form action={queueInvoiceEmail} className="row wrap" style={{ gap: 6 }}>
+                  <input type="hidden" name="id" value={i.id} />
+                  <button name="kind" value="invoice" className="btn sm" disabled={!inv.client?.email}><Send /> Draft invoice email</button>
+                  <button name="kind" value="reminder" className="btn sm" disabled={!inv.client?.email}><Send /> Draft reminder</button>
+                </form>
+                <span className="faint" style={{ fontSize: 12 }}>{inv.client?.email ? "Drafts go to Approvals; nothing is sent until you approve." : "Add an email address to the client to email this invoice."}</span>
+              </div>
+            </div>
+          )}
           {i.kind === "invoice" && (
             <div className="card">
               <div className="card-head"><span className="h2">Payments</span><span className="muted">Balance {money(inv.balance, cur)}</span></div>

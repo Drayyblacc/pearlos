@@ -1,0 +1,101 @@
+"use server";
+import { revalidatePath } from "next/cache";
+import { eq } from "drizzle-orm";
+import { db, t } from "@/db";
+import { requireUser } from "@/lib/auth";
+import { logActivity } from "@/lib/log";
+import { getSettings } from "@/lib/settings";
+import { sendMail } from "@/lib/mail";
+import { triage } from "@/lib/agent/inbox";
+import { runRoutine } from "@/lib/routines";
+import { str } from "@/lib/format";
+
+export type QState = { ok?: string; error?: string } | undefined;
+
+async function load(id: string) {
+  const [item] = await db.select().from(t.queueItems).where(eq(t.queueItems.id, id));
+  if (!item) throw new Error("Item not found");
+  return item;
+}
+
+function draftFrom(fd: FormData) {
+  return { draftTo: str(fd.get("to")), draftCc: str(fd.get("cc")), draftSubject: str(fd.get("subject")), draftBody: String(fd.get("body") ?? "") };
+}
+
+/** Sends the approved reply. Nothing leaves Pearl OS on its own; this is the only path. */
+export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
+  const user = await requireUser("queue");
+  const item = await load(String(fd.get("id")));
+  if (item.status === "sent") return { error: "Already sent." };
+  const d = draftFrom(fd);
+  if (!d.draftTo || !d.draftBody.trim()) return { error: "Add a recipient and a message." };
+  const s = await getSettings();
+  const accountId = str(fd.get("accountId")) ?? item.mailAccountId ?? s.agent.defaultSendAccountId;
+  const [acc] = accountId ? await db.select().from(t.mailAccounts).where(eq(t.mailAccounts.id, accountId)) : [];
+  if (!acc) return { error: "No mailbox to send from. Choose one, or set a default in Settings, Inbox agent." };
+  if (acc.userId !== user.id && user.role !== "OWNER") return { error: "Only the mailbox owner or the business owner can send from this mailbox." };
+  await db.update(t.queueItems).set(d).where(eq(t.queueItems.id, item.id));
+  try {
+    await sendMail(acc, { to: d.draftTo, cc: d.draftCc ?? undefined, subject: d.draftSubject ?? "", text: d.draftBody, inReplyTo: item.inReplyTo ?? undefined, references: item.references ?? undefined });
+  } catch (e) {
+    await db.update(t.queueItems).set({ error: `Send failed: ${(e as Error).message}` }).where(eq(t.queueItems.id, item.id));
+    return { error: `Send failed: ${(e as Error).message}` };
+  }
+  await db.update(t.queueItems).set({ status: "sent", handledBy: user.id, handledAt: new Date(), error: null, mailAccountId: acc.id }).where(eq(t.queueItems.id, item.id));
+  if (item.clientId) await db.update(t.clients).set({ updatedAt: new Date() }).where(eq(t.clients.id, item.clientId));
+  await logActivity({ userId: user.id, action: "create", entity: "email", entityId: item.id,
+    summary: `${user.name} approved and sent a reply to ${d.draftTo}: "${d.draftSubject}"`, meta: { from: acc.email, to: d.draftTo, subject: d.draftSubject, body: d.draftBody } });
+  revalidatePath("/queue");
+  return { ok: `Sent from ${acc.email}.` };
+}
+
+export async function saveDraft(_: QState, fd: FormData): Promise<QState> {
+  const user = await requireUser("queue");
+  const item = await load(String(fd.get("id")));
+  await db.update(t.queueItems).set(draftFrom(fd)).where(eq(t.queueItems.id, item.id));
+  await logActivity({ userId: user.id, action: "update", entity: "email", entityId: item.id, summary: `${user.name} edited the draft reply to ${item.fromEmail}` });
+  revalidatePath("/queue");
+  return { ok: "Draft saved." };
+}
+
+export async function regenerate(_: QState, fd: FormData): Promise<QState> {
+  const user = await requireUser("queue");
+  const item = await load(String(fd.get("id")));
+  const r = await triage(item, str(fd.get("instruction")) ?? undefined);
+  await logActivity({ userId: user.id, action: "update", entity: "email", entityId: item.id, summary: `${user.name} asked the agent to redraft the reply to ${item.fromEmail}` });
+  revalidatePath("/queue");
+  return r ? { ok: "New draft ready." } : { error: (await load(item.id)).error ?? "The AI could not draft a reply." };
+}
+
+export async function setStatus(fd: FormData) {
+  const user = await requireUser("queue");
+  const item = await load(String(fd.get("id")));
+  const status = String(fd.get("status"));
+  const spam = fd.get("spam");
+  await db.update(t.queueItems).set({
+    ...(["dismissed", "drafted", "new"].includes(status) ? { status } : {}),
+    ...(spam != null ? { spam: spam === "1" } : {}),
+    ...(status === "new" ? { error: null } : {}),
+    handledBy: user.id, handledAt: new Date(),
+  }).where(eq(t.queueItems.id, item.id));
+  await logActivity({ userId: user.id, action: "update", entity: "email", entityId: item.id, summary: `${user.name} marked "${item.subject}" as ${spam === "1" ? "spam" : spam === "0" ? "not spam" : status}` });
+  revalidatePath("/queue");
+}
+
+export async function taskFromItem(fd: FormData) {
+  const user = await requireUser("queue");
+  const item = await load(String(fd.get("id")));
+  const [task] = await db.insert(t.tasks).values({
+    title: `${item.fromName || item.fromEmail}: ${item.summary || item.subject}`.slice(0, 200),
+    details: `From ${item.fromEmail} via ${item.source}\n\n${(item.body ?? "").slice(0, 3000)}`,
+    assigneeId: user.id, creatorId: user.id, priority: item.urgency === "high" ? "high" : "normal",
+  }).returning();
+  await logActivity({ userId: user.id, action: "create", entity: "task", entityId: task.id, summary: `${user.name} turned "${item.subject}" into a task` });
+  revalidatePath("/queue");
+}
+
+export async function checkInboxNow() {
+  await requireUser("queue");
+  await runRoutine("inbox_check", true);
+  revalidatePath("/queue");
+}

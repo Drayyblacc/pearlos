@@ -7,6 +7,7 @@ import { visibleTasks } from "@/lib/visibility";
 import { logActivity } from "@/lib/log";
 import { financeSummary } from "@/lib/finance";
 import { listMessages, mailAccountFor, myMailAccounts, readMessage } from "@/lib/mail";
+import { readPage, webSearch } from "@/lib/web";
 import type { ToolDef } from "./providers";
 
 type Ctx = { user: User; scope: "PERSONAL" | "BUSINESS" };
@@ -139,6 +140,29 @@ const TOOLS: Tool[] = [
       await logActivity({ userId: user.id, actorType: "AI", action: "view", entity: "email", summary: `AI read the email "${m.subject}" for ${user.name}` });
       return { from: m.from, to: m.to, date: m.date, subject: m.subject, text: m.text.slice(0, 6000), attachments: m.attachments.map((x) => x.filename) };
     },
+  },
+  {
+    name: "web_search", module: "ai",
+    description: "Search the web. Use for current facts, companies, prospects, prices or anything not in the business data. Cite the URLs you use.",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    run: async ({ query }, { user }) => {
+      const r = await webSearch(String(query));
+      await logActivity({ userId: user.id, actorType: "AI", action: "search", entity: "web", summary: `AI searched the web for "${String(query).slice(0, 80)}"` });
+      return r;
+    },
+  },
+  {
+    name: "read_webpage", module: "ai",
+    description: "Read the text of a public web page by its address, for example a prospect's website or an article found with web_search.",
+    parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
+    run: async ({ url }) => readPage(String(url)),
+  },
+  {
+    name: "list_approvals", module: "queue",
+    description: "List messages waiting for approval in the inbox agent queue, with who sent them, what they want and how urgent.",
+    parameters: { type: "object", properties: {} },
+    run: async () => db.select({ id: t.queueItems.id, from: t.queueItems.fromName, email: t.queueItems.fromEmail, subject: t.queueItems.subject, summary: t.queueItems.summary, urgency: t.queueItems.urgency, category: t.queueItems.category, received: t.queueItems.receivedAt })
+      .from(t.queueItems).where(and(eq(t.queueItems.spam, false), sql`${t.queueItems.status} in ('new','drafted')`)).orderBy(desc(t.queueItems.receivedAt)).limit(30),
   },
   {
     name: "remember", module: "ai",

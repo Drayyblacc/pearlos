@@ -3,7 +3,9 @@ import { getSettings } from "@/lib/settings";
 import { saveSettingsAction } from "@/actions/settings";
 import { ollamaModels } from "@/lib/ai/providers";
 import { SECRET_FIELDS, secretStatus, type SecretName } from "@/lib/secrets";
-import { Connections } from "@/components/Connections";
+import { Connections, TestAlert } from "@/components/Connections";
+import { db, t } from "@/db";
+import { modelOptions } from "@/lib/chatdata";
 import { PageHead, Field } from "@/components/ui";
 import { OwnPasswordForm } from "@/components/TeamForms";
 
@@ -12,6 +14,8 @@ export default async function SettingsPage() {
   const s = await getSettings();
   const local = await ollamaModels();
   const status = await secretStatus();
+  const boxes = await db.select({ id: t.mailAccounts.id, email: t.mailAccounts.email }).from(t.mailAccounts);
+  const models = await modelOptions((["ollama", "anthropic", "openrouter"] as const).filter((p) => s.ai.enabled[p]));
   const appUrl = process.env.APP_URL ?? "";
   const f = (n: SecretName, secret = true) => ({ name: n, label: SECRET_FIELDS[n].label, hint: SECRET_FIELDS[n].hint, secret, status: status[n] });
   const groups = [
@@ -19,6 +23,12 @@ export default async function SettingsPage() {
     { id: "openrouter", title: "OpenRouter (paid and free)", note: "One key for many models, including free ones whose names end in :free.", fields: [f("OPENROUTER_API_KEY")] },
     { id: "ollama", title: "Local AI (free)", note: `Runs on this computer through the Ollama app. ${local.length ? `Installed: ${local.join(", ")}.` : "No models installed yet: in Terminal run ollama pull qwen3:8b"}`, fields: [f("OLLAMA_URL", false)] },
     { id: "fish", title: "Assistant voice (Fish Audio)", note: "Optional. Without it the browser voice is used.", fields: [f("FISH_AUDIO_API_KEY"), f("FISH_AUDIO_VOICE_ID", false)] },
+    { id: "telegram", title: "Telegram alerts", note: "Create a bot with @BotFather, paste its token, send your bot any message, then press Test. The chat ID fills itself in.", fields: [f("TELEGRAM_BOT_TOKEN"), f("TELEGRAM_CHAT_ID", false)] },
+    { id: "whatsapp", title: "WhatsApp alerts (Twilio)", note: "Twilio sends the WhatsApp messages. In testing, join the Twilio sandbox from your phone first.", fields: [f("TWILIO_ACCOUNT_SID", false), f("TWILIO_AUTH_TOKEN"), f("TWILIO_WHATSAPP_FROM", false), f("WHATSAPP_TO", false)] },
+    { id: "stripe", title: "Stripe payments", note: "Card payment links on invoices; payments are recorded automatically. Use an sk_test key first to try it safely.", fields: [f("STRIPE_SECRET_KEY")] },
+    { id: "leads", title: "Website leads (Supabase)", note: "Reads enquiries from your website form's leads table so the inbox agent can answer them.", fields: [f("SUPABASE_URL", false), f("SUPABASE_SERVICE_KEY")] },
+    { id: "web", title: "Web search", note: "Lets the assistant search the web and read pages. Either key works; Brave is used if both are set.", fields: [f("BRAVE_API_KEY"), f("TAVILY_API_KEY")] },
+    { id: "twentyi", title: "20i hosting", note: "Reads your hosting packages and domains for the Hosting page and renewal alerts. Read only.", fields: [f("TWENTYI_API_KEY")] },
     { id: "google", title: "Gmail and Google Calendar", note: `Optional. In Google Cloud create an OAuth client of type Web application with redirect address ${appUrl}/api/google/callback`, fields: [f("GOOGLE_CLIENT_ID", false), f("GOOGLE_CLIENT_SECRET")] },
   ];
   return (
@@ -71,6 +81,48 @@ export default async function SettingsPage() {
             <div />
             <Field label="Assistant instructions" full><textarea className="textarea" name="system_prompt" defaultValue={s.ai.systemPrompt} style={{ minHeight: 120 }} /></Field>
           </div>
+        </div>
+        <div className="card">
+          <div className="card-head"><span className="h2">Inbox agent</span><span className="faint">Which mailboxes it watches is set per mailbox in Inbox, Add or manage</span></div>
+          <div className="form-grid">
+            <Field label="How replies should be written" full><textarea className="textarea" name="agent_instructions" defaultValue={s.agent.instructions} style={{ minHeight: 120 }} /></Field>
+            <Field label="Model the agent uses">
+              <select className="select" name="agent_model" defaultValue={s.agent.provider ? `${s.agent.provider}::${s.agent.model}` : ""}>
+                <option value="">Same as the default model</option>
+                {models.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+              </select>
+            </Field>
+            <Field label="Send website lead replies and invoices from">
+              <select className="select" name="agent_send_from" defaultValue={s.agent.defaultSendAccountId}>
+                <option value="">Choose a mailbox</option>
+                {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}</option>)}
+              </select>
+            </Field>
+            <Field label="Alert me about new enquiries">
+              <select className="select" name="agent_alert_on" defaultValue={s.agent.alertOn}>
+                <option value="all">Every real enquiry</option><option value="high">Only urgent ones</option><option value="none">Never</option>
+              </select>
+            </Field>
+          </div>
+          <p className="faint" style={{ marginBottom: 0 }}>Prices and standard answers the agent may quote come from Memory notes tagged pricing, help or faq.</p>
+        </div>
+        <div className="card">
+          <div className="card-head"><span className="h2">Alerts</span><span className="faint">Connect each channel above, then choose which to use</span></div>
+          <div className="row wrap" style={{ marginBottom: 12 }}>
+            <label className="check"><input type="checkbox" name="alert_telegram" defaultChecked={s.alerts.telegram} /> Telegram</label>
+            <label className="check"><input type="checkbox" name="alert_whatsapp" defaultChecked={s.alerts.whatsapp} /> WhatsApp</label>
+            <label className="check"><input type="checkbox" name="alert_email" defaultChecked={s.alerts.email} /> Email</label>
+          </div>
+          <div className="form-grid">
+            <Field label="Send email alerts to"><input className="input" name="alert_email_to" type="email" defaultValue={s.alerts.emailTo} /></Field>
+            <Field label="Send email alerts from">
+              <select className="select" name="alert_email_from" defaultValue={s.alerts.emailFromAccountId}>
+                <option value="">Choose a mailbox</option>
+                {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}</option>)}
+              </select>
+            </Field>
+          </div>
+          <div className="row" style={{ marginTop: 12 }}><TestAlert /></div>
         </div>
         <div><button className="btn primary">Save settings</button></div>
       </form>

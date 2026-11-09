@@ -8,7 +8,9 @@ import { financeSummary } from "@/lib/finance";
 import { PageHead, Status } from "@/components/ui";
 import { Bars } from "@/components/Visuals";
 import { date, money } from "@/lib/format";
-import { addExpense, deleteExpense } from "@/actions/finance";
+import { addExpense, deleteExpense, savePlan, togglePlan } from "@/actions/finance";
+import { clientOptions } from "@/lib/queries";
+import { Repeat, Pause, PlayCircle } from "lucide-react";
 
 export default async function Finance({ searchParams }: { searchParams: Promise<{ kind?: string }> }) {
   const { kind = "invoice" } = await searchParams;
@@ -22,6 +24,9 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
   const user = await requireUser("finance");
   const expenses = await db.select().from(t.expenses).where(eq(t.expenses.personal, false)).orderBy(desc(t.expenses.spentAt)).limit(30);
   const mine = await db.select().from(t.expenses).where(and(eq(t.expenses.personal, true), eq(t.expenses.userId, user.id))).orderBy(desc(t.expenses.spentAt)).limit(50);
+  const plans = await db.select({ p: t.plans, client: t.clients.name }).from(t.plans).leftJoin(t.clients, eq(t.clients.id, t.plans.clientId)).orderBy(t.plans.nextDate);
+  const monthlyValue = plans.filter((x) => x.p.active).reduce((a, x) => a + (x.p.interval === "yearly" ? x.p.amount * x.p.quantity / 12 : x.p.amount * x.p.quantity), 0);
+  const clientsList = await clientOptions();
   const mineMonth = mine.filter((e) => e.spentAt.getMonth() === new Date().getMonth() && e.spentAt.getFullYear() === new Date().getFullYear()).reduce((a, e) => a + e.amount, 0);
 
   return (
@@ -62,6 +67,33 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
             })}
           </tbody>
         </table>
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-head"><span className="card-title"><Repeat /> Monthly and yearly plans</span><span className="muted">worth {money(monthlyValue, s.currency)} a month</span></div>
+        <p className="faint" style={{ marginTop: 0 }}>Hosting, care plans, VoIP and other repeat services. On the due date an invoice is raised and its email waits in Approvals.</p>
+        <form action={savePlan} className="row wrap" style={{ marginBottom: 14 }}>
+          <select className="select" name="clientId" required style={{ flex: "1 1 160px" }}><option value="">Client</option>{clientsList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
+          <input className="input" name="description" placeholder="e.g. Business hosting" required style={{ flex: "2 1 180px" }} />
+          <input className="input" name="amount" type="number" step="0.01" placeholder="Price" required style={{ flex: "0 1 100px" }} />
+          <select className="select" name="currency" defaultValue={s.currency} style={{ flex: "0 1 90px" }}>{["GBP", "USD", "EUR", "ZAR"].map((c) => <option key={c}>{c}</option>)}</select>
+          <select className="select" name="interval" style={{ flex: "0 1 110px" }}><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
+          <input className="input" name="nextDate" type="date" title="First invoice date" required style={{ flex: "0 1 150px" }} />
+          <button className="btn primary"><Plus /> Add plan</button>
+        </form>
+        <table className="table"><tbody>
+          {plans.length === 0 && <tr><td className="empty">No plans yet.</td></tr>}
+          {plans.map(({ p, client }) => (
+            <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
+              <td><b>{client}</b><div className="faint" style={{ fontSize: 12 }}>{p.description}</div></td>
+              <td className="num">{money(p.amount * p.quantity, p.currency)} <span className="faint">/{p.interval === "yearly" ? "year" : "month"}</span></td>
+              <td className="muted">next {date(p.nextDate)}</td>
+              <td style={{ width: 90 }}><form action={togglePlan} className="row" style={{ gap: 4 }}><input type="hidden" name="id" value={p.id} />
+                <button className="icon-btn" title={p.active ? "Pause" : "Resume"}>{p.active ? <Pause /> : <PlayCircle />}</button>
+                <button name="delete" value="1" className="icon-btn" title="Delete plan"><Trash2 /></button></form></td>
+            </tr>
+          ))}
+        </tbody></table>
       </div>
 
       <div className="card">

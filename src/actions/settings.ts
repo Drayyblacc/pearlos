@@ -6,6 +6,9 @@ import { getSettings, saveSettings } from "@/lib/settings";
 import type { Provider } from "@/lib/ai/providers";
 import { str, toNum } from "@/lib/format";
 import { SECRET_FIELDS, saveSecrets, getSecret, ollamaBase, type SecretName } from "@/lib/secrets";
+import { findTelegramChat, testChannel } from "@/lib/notify";
+import { testStripe } from "@/lib/stripe";
+import { testTwentyi } from "@/lib/twentyi";
 
 export async function setDefaultProvider(fd: FormData) {
   const user = await requireUser("settings");
@@ -48,6 +51,17 @@ export async function saveSettingsAction(fd: FormData) {
   const list = (k: string) => String(fd.get(k) ?? "").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
   s.ai.extraModels = { anthropic: list("extra_anthropic"), openrouter: list("extra_openrouter"), ollama: list("extra_ollama") };
   s.ai.systemPrompt = str(fd.get("system_prompt")) ?? s.ai.systemPrompt;
+  s.alerts = {
+    telegram: fd.get("alert_telegram") === "on", whatsapp: fd.get("alert_whatsapp") === "on", email: fd.get("alert_email") === "on",
+    emailTo: str(fd.get("alert_email_to")) ?? "", emailFromAccountId: str(fd.get("alert_email_from")) ?? "",
+  };
+  const ap = str(fd.get("agent_model")) ?? "";
+  s.agent = {
+    instructions: str(fd.get("agent_instructions")) ?? s.agent.instructions,
+    defaultSendAccountId: str(fd.get("agent_send_from")) ?? "",
+    provider: (ap.split("::")[0] || "") as typeof s.agent.provider, model: ap.split("::")[1] ?? "",
+    alertOn: (str(fd.get("agent_alert_on")) ?? "all") as typeof s.agent.alertOn,
+  };
   await saveSettings(s);
   await logActivity({ userId: user.id, action: "update", entity: "settings", summary: "Settings updated" });
   revalidatePath("/", "layout");
@@ -101,6 +115,30 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
       const r = await fetch("https://api.fish.audio/wallet/self/api-credit", { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
       return r.ok ? { ok: "Fish Audio key works." } : { error: `Fish Audio answered ${r.status}. Check the key.` };
     }
+    if (which === "telegram") {
+      if (!(await getSecret("TELEGRAM_BOT_TOKEN"))) return { error: "Save the bot token first." };
+      if (!(await getSecret("TELEGRAM_CHAT_ID"))) {
+        const chatId = await findTelegramChat();
+        if (!chatId) return { error: "Send any message to your bot in Telegram first, then press Test again." };
+        await saveSecrets({ TELEGRAM_CHAT_ID: chatId });
+      }
+      await testChannel("telegram");
+      return { ok: "Test message sent to your Telegram." };
+    }
+    if (which === "whatsapp") { await testChannel("whatsapp"); return { ok: "Test message sent to your WhatsApp." }; }
+    if (which === "stripe") { await testStripe(); return { ok: "Stripe key works." }; }
+    if (which === "leads") {
+      const url = (await getSecret("SUPABASE_URL"))?.replace(/\/$/, ""), key = await getSecret("SUPABASE_SERVICE_KEY");
+      if (!url || !key) return { error: "Add the project address and the secret key." };
+      const r = await fetch(`${url}/rest/v1/leads?select=*&limit=1`, { headers: { apikey: key, authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
+      return r.ok ? { ok: "Connected. Website leads can be read." } : { error: `Supabase answered ${r.status}: ${(await r.text()).slice(0, 120)}` };
+    }
+    if (which === "web") {
+      const { webSearch } = await import("@/lib/web");
+      const r = await webSearch("Leeds weather today", 3);
+      return { ok: `Web search works: ${r.length} results.` };
+    }
+    if (which === "twentyi") { const n = await testTwentyi(); return { ok: `Connected to 20i: ${n} hosting packages found.` }; }
     if (which === "google") {
       const ok = (await getSecret("GOOGLE_CLIENT_ID")) && (await getSecret("GOOGLE_CLIENT_SECRET"));
       return ok ? { ok: "Google details saved. Test them by opening Inbox and clicking Connect Gmail." } : { error: "Add both the client ID and the client secret." };
@@ -110,4 +148,14 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
     const msg = (e as Error).message;
     return { error: which === "ollama" ? "Local AI is not reachable. Open the Ollama app on this computer and try again." : `Could not reach the service: ${msg}` };
   }
+}
+
+export async function testAlerts(): Promise<ConnState> {
+  await requireUser("settings");
+  const { notify } = await import("@/lib/notify");
+  const r = await notify("Pearl OS test alert", "If you can read this, alerts on this channel work.");
+  const entries = Object.entries(r);
+  if (!entries.length) return { error: "No channel is both switched on and connected. Connect one under Connections, tick it here and save." };
+  const bad = entries.filter(([, v]) => v !== "sent");
+  return bad.length ? { error: bad.map(([c, v]) => `${c}: ${v}`).join("; ") + (entries.length > bad.length ? `. Worked: ${entries.filter(([, v]) => v === "sent").map(([c]) => c).join(", ")}` : "") } : { ok: `Sent to ${entries.map(([c]) => c).join(", ")}.` };
 }

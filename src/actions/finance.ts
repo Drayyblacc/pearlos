@@ -1,19 +1,14 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { and, eq, like, or, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { getSettings } from "@/lib/settings";
 import { str, toDate, toNum } from "@/lib/format";
 
-async function nextNumber(kind: "invoice" | "quote") {
-  const s = await getSettings();
-  const prefix = (kind === "quote" ? "QUO" : s.invoicePrefix) + new Date().getFullYear();
-  const [r] = await db.select({ n: sql<number>`count(*)::int` }).from(t.invoices).where(like(t.invoices.number, `${prefix}%`));
-  return prefix + String(r.n + 1).padStart(3, "0");
-}
+import { nextInvoiceNumber as nextNumber } from "@/lib/billing";
 
 function readItems(fd: FormData) {
   const desc = fd.getAll("item_desc").map(String);
@@ -114,5 +109,58 @@ export async function deleteExpense(fd: FormData) {
   const [e] = await db.delete(t.expenses).where(and(eq(t.expenses.id, id), or(eq(t.expenses.personal, false), eq(t.expenses.userId, user.id)))).returning();
   if (!e) return;
   await logActivity({ userId: user.id, action: "delete", entity: "expense", entityId: id, summary: e.personal ? `${user.name} deleted a personal expense` : `${user.name} deleted expense ${e.description}`, meta: e.personal ? undefined : { snapshot: e } });
+  revalidatePath("/finance");
+}
+
+/* ---------------- Stripe and emails ---------------- */
+export async function makePaymentLink(_: { ok?: string; error?: string } | undefined, fd: FormData) {
+  const user = await requireUser("finance");
+  const id = String(fd.get("id"));
+  try {
+    const { ensurePaymentLink } = await import("@/lib/billing");
+    const url = await ensurePaymentLink(id);
+    await logActivity({ userId: user.id, action: "create", entity: "invoice", entityId: id, summary: `${user.name} created a Stripe payment link` });
+    revalidatePath(`/finance/invoices/${id}`);
+    return { ok: url };
+  } catch (e) { return { error: (e as Error).message }; }
+}
+
+export async function queueInvoiceEmail(fd: FormData) {
+  const user = await requireUser("finance");
+  const id = String(fd.get("id"));
+  const kind = fd.get("kind") === "reminder" ? "reminder" : "invoice";
+  const { draftInvoiceEmail } = await import("@/lib/billing");
+  const item = await draftInvoiceEmail(id, kind);
+  if (!item) return;
+  await logActivity({ userId: user.id, action: "create", entity: "invoice", entityId: id, summary: `${user.name} drafted the ${kind} email for approval` });
+  redirect(`/queue?id=${item.id}`);
+}
+
+/* ---------------- recurring plans ---------------- */
+export async function savePlan(fd: FormData) {
+  const user = await requireUser("finance");
+  const clientId = str(fd.get("clientId")), amount = toNum(fd.get("amount"));
+  if (!clientId || !amount) return;
+  const [p] = await db.insert(t.plans).values({
+    clientId, description: str(fd.get("description")) ?? "Service", amount, quantity: toNum(fd.get("quantity")) ?? 1,
+    currency: str(fd.get("currency")) ?? "GBP", interval: fd.get("interval") === "yearly" ? "yearly" : "monthly",
+    nextDate: toDate(fd.get("nextDate")) ?? new Date(), dueDays: toNum(fd.get("dueDays")) ?? 14,
+  }).returning();
+  await logActivity({ userId: user.id, action: "create", entity: "plan", entityId: p.id, summary: `${user.name} added a ${p.interval} plan: ${p.description} (${p.currency} ${amount})` });
+  revalidatePath("/finance");
+}
+
+export async function togglePlan(fd: FormData) {
+  const user = await requireUser("finance");
+  const id = String(fd.get("id"));
+  const [p] = await db.select().from(t.plans).where(eq(t.plans.id, id));
+  if (!p) return;
+  if (fd.get("delete") === "1") {
+    await db.delete(t.plans).where(eq(t.plans.id, id));
+    await logActivity({ userId: user.id, action: "delete", entity: "plan", entityId: id, summary: `${user.name} deleted the plan ${p.description}`, meta: { snapshot: p } });
+  } else {
+    await db.update(t.plans).set({ active: !p.active }).where(eq(t.plans.id, id));
+    await logActivity({ userId: user.id, action: "update", entity: "plan", entityId: id, summary: `${user.name} ${p.active ? "paused" : "resumed"} the plan ${p.description}` });
+  }
   revalidatePath("/finance");
 }

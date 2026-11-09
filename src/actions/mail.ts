@@ -9,7 +9,7 @@ import { encrypt } from "@/lib/crypto";
 import { mailAccountFor, sendMail, testMailAccount } from "@/lib/mail";
 import { str } from "@/lib/format";
 
-export type MailState = { error?: string; values?: Record<string, string> } | undefined;
+export type MailState = { error?: string; ok?: string; values?: Record<string, string> } | undefined;
 
 export async function addMailAccount(_: MailState, fd: FormData): Promise<MailState> {
   const user = await requireUser("inbox");
@@ -66,4 +66,22 @@ export async function sendFromMailbox(_: MailState, fd: FormData): Promise<MailS
   }
   await logActivity({ userId: user.id, action: "create", entity: "email", summary: `${user.name} sent an email from ${acc.email} to ${to}: "${subject}"`, meta: { from: acc.email, to, subject, body: text, attachments: files.map((f) => f.name) } });
   redirect(`/inbox?src=${acc.id}&sent=1`);
+}
+
+export async function updateMailbox(_: MailState, fd: FormData): Promise<MailState> {
+  const user = await requireUser("inbox");
+  const id = String(fd.get("id"));
+  const [acc] = await db.select().from(t.mailAccounts).where(eq(t.mailAccounts.id, id));
+  if (!acc || (acc.userId !== user.id && user.role !== "OWNER")) return { error: "Mailbox not found." };
+  const watch = fd.get("watch") === "on";
+  const signature = String(fd.get("signature") ?? "").replace(/\r\n/g, "\n").trim() || null;
+  await db.update(t.mailAccounts).set({
+    label: str(fd.get("label")) ?? acc.label, signature, watch,
+    // starting to watch begins from the newest message, so old mail is never processed
+    ...(watch && !acc.watch ? { lastUid: null, uidValidity: null, lastError: null } : {}),
+  }).where(eq(t.mailAccounts.id, id));
+  await logActivity({ userId: user.id, action: "update", entity: "email", entityId: id,
+    summary: `${user.name} updated mailbox ${acc.email}${watch !== acc.watch ? (watch ? ", inbox agent now watching it" : ", inbox agent stopped watching it") : ""}` });
+  revalidatePath("/inbox/accounts");
+  return { ok: "Saved." } as MailState;
 }

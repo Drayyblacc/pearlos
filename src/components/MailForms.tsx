@@ -1,7 +1,7 @@
 "use client";
 import { useActionState, useState } from "react";
 import { Send, Paperclip, PlugZap } from "lucide-react";
-import { addMailAccount, sendFromMailbox, type MailState } from "@/actions/mail";
+import { addMailAccount, sendFromMailbox, updateMailbox, type MailState } from "@/actions/mail";
 
 const PRESETS: Record<string, { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }> = {
   "20i": { imapHost: "imap.stackmail.com", imapPort: 993, smtpHost: "smtp.stackmail.com", smtpPort: 465 },
@@ -56,6 +56,22 @@ export function ComposeForm({ accountId, from, to = "", subject = "", body = "",
       <textarea className="textarea" name="body" placeholder="Message" defaultValue={body} key={"b" + body.length + (v ? "v" : "")} style={{ minHeight: compact ? 140 : 200 }} />
       <label className="check"><Paperclip size={14} /> <input type="file" name="files" multiple /></label>
       <button className="btn primary" disabled={pending}><Send /> {pending ? "Sending..." : `Send from ${from}`}</button>
+    </form>
+  );
+}
+
+export function MailboxSettings({ m }: { m: { id: string; email: string; label: string; signature: string | null; watch: boolean; lastCheckedAt: string | null; lastError: string | null } }) {
+  const [state, action, pending] = useActionState<MailState, FormData>(updateMailbox, undefined);
+  return (
+    <form action={action} className="stack" style={{ gap: 10 }}>
+      <input type="hidden" name="id" value={m.id} />
+      <div className="field"><label>Name shown on sent mail</label><input className="input" name="label" defaultValue={m.label} /></div>
+      <div className="field"><label>Email signature (added to every email sent from {m.email})</label>
+        <textarea className="textarea" name="signature" defaultValue={m.signature ?? ""} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} /></div>
+      <label className="check"><input type="checkbox" name="watch" defaultChecked={m.watch} /> Inbox agent watches this mailbox and drafts replies for approval</label>
+      {m.watch && <span className="faint" style={{ fontSize: 12 }}>{m.lastError ? <span style={{ color: "var(--red)" }}>Last check failed: {m.lastError}</span> : m.lastCheckedAt ? `Last checked ${new Date(m.lastCheckedAt).toLocaleString("en-GB")}` : "Waiting for the first check"}</span>}
+      <div className="row"><button className="btn sm primary" disabled={pending}>{pending ? "Saving..." : "Save mailbox"}</button>
+        {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}{state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}</div>
     </form>
   );
 }

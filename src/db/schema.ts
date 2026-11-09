@@ -93,6 +93,9 @@ export const invoices = pgTable("invoices", {
   notes: text("notes"),
   clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
   projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
+  planId: text("plan_id"),
+  stripeLinkId: text("stripe_link_id"),
+  stripeLinkUrl: text("stripe_link_url"),
   createdAt: created(),
   updatedAt: updated(),
 });
@@ -212,7 +215,82 @@ export const mailAccounts = pgTable("mail_accounts", {
   imapPort: integer("imap_port").default(993).notNull(),
   smtpHost: text("smtp_host").notNull(),
   smtpPort: integer("smtp_port").default(465).notNull(),
+  // added to the end of every email sent from this mailbox
+  signature: text("signature"),
+  // the inbox agent reads new mail from watched mailboxes
+  watch: boolean("watch").default(false).notNull(),
+  lastUid: integer("last_uid"),
+  uidValidity: text("uid_validity"),
+  lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+  lastError: text("last_error"),
   createdAt: created(),
   updatedAt: updated(),
 });
 export type MailAccount = typeof mailAccounts.$inferSelect;
+
+/** Everything the inbox agent picks up: emails from watched mailboxes, website leads, and drafts it raises itself (invoice emails, reminders). Nothing is sent without approval. */
+export const queueItems = pgTable(
+  "queue_items",
+  {
+    id: id(),
+    source: text("source").notNull(), // email, website, invoice, reminder
+    status: text("status").default("new").notNull(), // new, drafted, sent, dismissed, failed
+    mailAccountId: text("mail_account_id").references(() => mailAccounts.id, { onDelete: "set null" }),
+    externalId: text("external_id"), // message id, lead id, invoice id
+    fromName: text("from_name"),
+    fromEmail: text("from_email"),
+    subject: text("subject"),
+    body: text("body"),
+    receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+    clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+    invoiceId: text("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+    category: text("category"),
+    urgency: text("urgency"),
+    summary: text("summary"),
+    spam: boolean("spam").default(false).notNull(),
+    draftTo: text("draft_to"),
+    draftCc: text("draft_cc"),
+    draftSubject: text("draft_subject"),
+    draftBody: text("draft_body"),
+    inReplyTo: text("in_reply_to"),
+    references: text("references"),
+    aiModel: text("ai_model"),
+    error: text("error"),
+    handledBy: text("handled_by").references(() => users.id, { onDelete: "set null" }),
+    handledAt: timestamp("handled_at", { withTimezone: true }),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [index("queue_status_idx").on(t.status), index("queue_external_idx").on(t.externalId)],
+);
+
+/** Monthly or yearly services that turn into invoices automatically (hosting, care plans, VoIP). */
+export const plans = pgTable("plans", {
+  id: id(),
+  clientId: text("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  amount: doublePrecision("amount").notNull(),
+  quantity: doublePrecision("quantity").default(1).notNull(),
+  currency: text("currency").default("GBP").notNull(),
+  interval: text("interval").default("monthly").notNull(), // monthly, yearly
+  nextDate: timestamp("next_date", { withTimezone: true }).notNull(),
+  dueDays: integer("due_days").default(14).notNull(),
+  active: boolean("active").default(true).notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/** Background jobs and when they last ran. Their schedules live here so the owner can change them. */
+export const routines = pgTable("routines", {
+  key: text("key").primaryKey(),
+  enabled: boolean("enabled").default(true).notNull(),
+  everyMinutes: integer("every_minutes"), // for frequent jobs
+  atTime: text("at_time"), // "07:30" London time for daily or weekly jobs
+  weekday: integer("weekday"), // 1 Monday ... 7 Sunday for weekly jobs
+  lastRunAt: timestamp("last_run_at", { withTimezone: true }),
+  lastStatus: text("last_status"),
+  lastResult: text("last_result"),
+  updatedAt: updated(),
+});
+export type QueueItem = typeof queueItems.$inferSelect;
+export type Plan = typeof plans.$inferSelect;

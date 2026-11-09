@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { MessageSquare, Cpu, Cloud, Lock } from "lucide-react";
 import { requireUser } from "@/lib/auth";
+import { sql } from "drizzle-orm";
+import { db, t } from "@/db";
 import { canOpen } from "@/lib/permissions";
 import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
 import { getSettings } from "@/lib/settings";
@@ -13,8 +15,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const s = await getSettings();
   const can = (m: Parameters<typeof canOpen>[1]) => canOpen(user, m);
 
+  const [waiting] = can("queue") ? await db.select({ n: sql<number>`count(*)::int` }).from(t.queueItems).where(sql`spam = false and status in ('new','drafted')`) : [{ n: 0 }];
   const work: NavItem[] = [
     { key: "dashboard", href: "/", label: "Dashboard" },
+    ...(can("queue") ? [{ key: "queue", href: "/queue", label: "Approvals", badge: waiting.n ? String(waiting.n) : undefined } as NavItem] : []),
     ...(can("inbox") ? [{ key: "inbox", href: "/inbox", label: "Inbox" } as NavItem] : []),
     ...(can("ai") ? [{ key: "chat", href: "/chat", label: "Chat" } as NavItem] : []),
     ...(can("calendar") ? [{ key: "calendar", href: "/calendar", label: "Calendar" } as NavItem] : []),
@@ -24,9 +28,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can("clients") ? [{ key: "clients", href: "/clients", label: "Clients" } as NavItem] : []),
     ...(can("projects") ? [{ key: "projects", href: "/projects", label: "Projects" } as NavItem, { key: "tasks", href: "/tasks", label: "My tasks" } as NavItem] : []),
     ...(can("finance") ? [{ key: "finance", href: "/finance", label: "Finance" } as NavItem] : []),
+    ...(can("hosting") ? [{ key: "hosting", href: "/hosting", label: "Hosting" } as NavItem] : []),
   ];
   const admin: NavItem[] = [
     ...(can("team") ? [{ key: "team", href: "/team", label: "Team" } as NavItem] : []),
+    ...(can("routines") ? [{ key: "routines", href: "/routines", label: "Routines" } as NavItem] : []),
     ...(can("activity") ? [{ key: "activity", href: "/activity", label: "Activity log" } as NavItem] : []),
     ...(can("settings") ? [{ key: "settings", href: "/settings", label: "Settings" } as NavItem] : []),
   ];

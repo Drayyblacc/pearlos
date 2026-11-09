@@ -1,7 +1,7 @@
 "use client";
 import { useActionState } from "react";
 import { PlugZap, Save } from "lucide-react";
-import { saveConnections, testConnection, type ConnState } from "@/actions/settings";
+import { saveConnections, testConnection, testAlerts, type ConnState } from "@/actions/settings";
 
 type Field = { name: string; label: string; hint: string; secret: boolean; status: { set: boolean; source: string | null; preview: string } };
 type Group = { id: string; title: string; note: string; fields: Field[] };
@@ -27,12 +27,12 @@ export function Connections({ groups }: { groups: Group[] }) {
       <form action={action} id="connections" />
       <div className="grid g2">
         {groups.map((g) => {
-          const connected = g.fields.filter((f) => f.secret).every((f) => f.status.set) && g.fields.some((f) => f.status.set);
+          const connected = g.id === "web" ? g.fields.some((f) => f.status.set) : g.fields.filter((f) => f.secret).every((f) => f.status.set) && g.fields.some((f) => f.status.set);
           return (
             <div key={g.id} className="card flat">
               <div className="card-head">
                 <span className="h2">{g.title}</span>
-                <span className={`pill ${connected || g.id === "ollama" ? "green" : "amber"}`}><span className="dot" />{g.id === "ollama" ? "no key needed" : connected ? "key saved, press Test" : "not set"}</span>
+                <span className={`pill ${connected || g.id === "ollama" ? "green" : "amber"}`}><span className="dot" />{g.id === "ollama" ? "no key needed" : connected ? "saved, press Test" : "not set"}</span>
               </div>
               <p className="faint" style={{ marginTop: 0 }}>{g.note}</p>
               <div className="stack" style={{ gap: 10 }}>
@@ -53,5 +53,16 @@ export function Connections({ groups }: { groups: Group[] }) {
       <div><button form="connections" className="btn primary" disabled={pending}><Save /> {pending ? "Saving..." : "Save connections"}</button></div>
       <p className="faint" style={{ margin: 0 }}>Keys are encrypted before they are stored and are never shown again in full. Changes are recorded in the activity log without the key itself.</p>
     </div>
+  );
+}
+
+export function TestAlert() {
+  const [state, action, pending] = useActionState<ConnState, FormData>(testAlerts, undefined);
+  return (
+    <form action={action} className="row wrap" style={{ gap: 8 }}>
+      <button formAction={action} className="btn sm" disabled={pending}><PlugZap /> {pending ? "Sending..." : "Send a test alert to every channel that is on"}</button>
+      {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}
+      {state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}
+    </form>
   );
 }
