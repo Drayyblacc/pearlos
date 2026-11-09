@@ -40,6 +40,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
   }).from(sql`(select 1) x`);
 
   const fin = showFinance ? await financeSummary() : null;
+  const conn = { anthropic: await providerConfigured("anthropic"), openrouter: await providerConfigured("openrouter") };
   const recent = owner
     ? await db.select({ id: t.activityLog.id, summary: t.activityLog.summary, at: t.activityLog.createdAt, actor: t.activityLog.actorType })
         .from(t.activityLog).orderBy(desc(t.activityLog.createdAt)).limit(7)
@@ -92,8 +93,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Link href="/settings" className="btn sm ghost">Configure</Link>
           </div>
           <FlowGraphic local={local} targets={[
-            { label: `Claude API${providerConfigured("anthropic") ? "" : " (no key)"}`, active: s.ai.enabled.anthropic && providerConfigured("anthropic") },
-            { label: `OpenRouter${providerConfigured("openrouter") ? "" : " (no key)"}`, active: s.ai.enabled.openrouter && providerConfigured("openrouter") },
+            { label: `Claude API${conn.anthropic ? "" : " (no key)"}`, active: s.ai.enabled.anthropic && conn.anthropic },
+            { label: `OpenRouter${conn.openrouter ? "" : " (no key)"}`, active: s.ai.enabled.openrouter && conn.openrouter },
             { label: "Local model on server", active: s.ai.enabled.ollama },
             { label: "Google mail and calendar", active: true },
           ]} />

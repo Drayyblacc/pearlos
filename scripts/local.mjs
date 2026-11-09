@@ -4,7 +4,7 @@
 // Opens on port 4600, or the next free one. Data lives in ./.local and survives restarts. Stop with Ctrl+C.
 import EmbeddedPostgres from "embedded-postgres";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import net from "node:net";
@@ -40,7 +40,6 @@ const env = {
   DATABASE_URL: `postgresql://pearl:pearl@localhost:${DB_PORT}/pearl`,
   SESSION_SECRET: process.env.SESSION_SECRET || secret,
   APP_URL: `http://localhost:${PORT}`,
-  OLLAMA_URL: process.env.OLLAMA_URL || "http://localhost:11434",
   PORT: String(PORT),
   NODE_ENV: "production",
 };
@@ -49,7 +48,11 @@ const run = (args) => spawnSync(process.execPath, args, { stdio: "inherit", env 
 if (run(["scripts/migrate.mjs"]).status !== 0) { await pg.stop(); process.exit(1); }
 
 const nextBin = join(root, "node_modules", "next", "dist", "bin", "next");
-if (!existsSync(join(root, ".next", "BUILD_ID")) || process.argv.includes("--build")) {
+// rebuild automatically when the code is newer than the last build
+const newest = (d) => readdirSync(d, { withFileTypes: true }).reduce((m, e) => Math.max(m, e.isDirectory() ? newest(join(d, e.name)) : statSync(join(d, e.name)).mtimeMs), 0);
+const buildId = join(root, ".next", "BUILD_ID");
+const stale = !existsSync(buildId) || Math.max(newest(join(root, "src")), statSync(join(root, "package.json")).mtimeMs) > statSync(buildId).mtimeMs;
+if (stale || process.argv.includes("--build")) {
   console.log("Building the app, this takes about a minute...");
   if (run([nextBin, "build"]).status !== 0) { await pg.stop(); process.exit(1); }
 }

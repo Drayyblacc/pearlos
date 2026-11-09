@@ -8,7 +8,7 @@ import { createEvent } from "@/actions/google";
 export default async function Calendar() {
   const user = await requireUser("calendar");
   const g = await googleFor(user.id);
-  if (!g) return (<><PageHead eyebrow="Schedule" title="Calendar" /><GoogleConnect configured={googleConfigured()} what="calendar" /></>);
+  if (!g) return (<><PageHead eyebrow="Schedule" title="Calendar" /><GoogleConnect configured={await googleConfigured()} what="calendar" /></>);
   let events: { id: string; summary: string; start: string; end: string; allDay: boolean; link: string; location: string }[] = [];
   let failed = "";
   try {

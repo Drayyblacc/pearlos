@@ -1,0 +1,57 @@
+"use client";
+import { useActionState } from "react";
+import { PlugZap, Save } from "lucide-react";
+import { saveConnections, testConnection, type ConnState } from "@/actions/settings";
+
+type Field = { name: string; label: string; hint: string; secret: boolean; status: { set: boolean; source: string | null; preview: string } };
+type Group = { id: string; title: string; note: string; fields: Field[] };
+
+function TestButton({ which }: { which: string }) {
+  const [state, action, pending] = useActionState<ConnState, FormData>(testConnection, undefined);
+  return (
+    <form action={action} className="row wrap" style={{ gap: 8 }}>
+      <input type="hidden" name="which" value={which} />
+      <button className="btn sm" disabled={pending}><PlugZap /> {pending ? "Testing..." : "Test"}</button>
+      {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}
+      {state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}
+    </form>
+  );
+}
+
+export function Connections({ groups }: { groups: Group[] }) {
+  const [state, action, pending] = useActionState<ConnState, FormData>(saveConnections, undefined);
+  return (
+    <div className="stack">
+      {state?.ok && <div className="flash ok">{state.ok}</div>}
+      {state?.error && <div className="flash">{state.error}</div>}
+      <form action={action} id="connections" />
+      <div className="grid g2">
+        {groups.map((g) => {
+          const connected = g.fields.filter((f) => f.secret).every((f) => f.status.set) && g.fields.some((f) => f.status.set);
+          return (
+            <div key={g.id} className="card flat">
+              <div className="card-head">
+                <span className="h2">{g.title}</span>
+                <span className={`pill ${connected || g.id === "ollama" ? "green" : "amber"}`}><span className="dot" />{g.id === "ollama" ? "no key needed" : connected ? "key saved, press Test" : "not set"}</span>
+              </div>
+              <p className="faint" style={{ marginTop: 0 }}>{g.note}</p>
+              <div className="stack" style={{ gap: 10 }}>
+                {g.fields.map((f) => (
+                  <div key={f.name} className="field">
+                    <label>{f.label} <span className="faint">· {f.hint}</span></label>
+                    <input form="connections" className="input" name={f.name} type={f.secret ? "password" : "text"} autoComplete="off"
+                      placeholder={f.status.set ? `Saved ${f.status.preview}${f.status.source === "server file" ? " (from server file)" : ""}. Paste to replace.` : "Paste here"} />
+                    {f.status.set && f.status.source === "app" && <label className="check" style={{ fontSize: 12 }}><input form="connections" type="checkbox" name={`remove_${f.name}`} /> Remove</label>}
+                  </div>
+                ))}
+              </div>
+              <div style={{ marginTop: 12 }}><TestButton which={g.id} /></div>
+            </div>
+          );
+        })}
+      </div>
+      <div><button form="connections" className="btn primary" disabled={pending}><Save /> {pending ? "Saving..." : "Save connections"}</button></div>
+      <p className="faint" style={{ margin: 0 }}>Keys are encrypted before they are stored and are never shown again in full. Changes are recorded in the activity log without the key itself.</p>
+    </div>
+  );
+}

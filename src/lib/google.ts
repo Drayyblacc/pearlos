@@ -1,4 +1,5 @@
 import "server-only";
+import { getSecret } from "./secrets";
 import { google } from "googleapis";
 import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
@@ -10,17 +11,17 @@ export const GOOGLE_SCOPES = [
   "https://www.googleapis.com/auth/calendar.events",
 ];
 
-export const googleConfigured = () => !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+export const googleConfigured = async () => !!((await getSecret("GOOGLE_CLIENT_ID")) && (await getSecret("GOOGLE_CLIENT_SECRET")));
 
-export function oauthClient() {
-  return new google.auth.OAuth2(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, `${process.env.APP_URL}/api/google/callback`);
+export async function oauthClient() {
+  return new google.auth.OAuth2(await getSecret("GOOGLE_CLIENT_ID"), await getSecret("GOOGLE_CLIENT_SECRET"), `${process.env.APP_URL}/api/google/callback`);
 }
 
 /** Returns an authorised client for this user, refreshing and saving tokens as needed. */
 export async function googleFor(userId: string) {
   const [acc] = await db.select().from(t.googleAccounts).where(eq(t.googleAccounts.userId, userId));
-  if (!acc || !googleConfigured()) return null;
-  const auth = oauthClient();
+  if (!acc || !(await googleConfigured())) return null;
+  const auth = await oauthClient();
   auth.setCredentials({ access_token: acc.accessToken, refresh_token: acc.refreshToken ?? undefined, expiry_date: acc.expiresAt?.getTime() });
   auth.on("tokens", async (tk) => {
     await db.update(t.googleAccounts).set({

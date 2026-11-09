@@ -15,6 +15,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const accounts = await myMailAccounts(user.id);
   const g = await googleFor(user.id);
+  const gOk = await googleConfigured();
   const src = sp.src ?? accounts[0]?.id ?? (g ? "gmail" : undefined);
   const folder = sp.folder ?? "INBOX";
 
@@ -25,7 +26,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
         <Link key={a.id} href={`/inbox?src=${a.id}`} className={`chat-link ${src === a.id ? "active" : ""}`}><Mail size={13} style={{ marginRight: 8 }} />{a.email}</Link>
       ))}
       {g ? <Link href="/inbox?src=gmail" className={`chat-link ${src === "gmail" ? "active" : ""}`}><Mail size={13} style={{ marginRight: 8 }} />{g.email}</Link>
-        : googleConfigured() && <a href="/api/google/connect" className="chat-link"><Plus size={13} style={{ marginRight: 8 }} />Connect Gmail</a>}
+        : gOk && <a href="/api/google/connect" className="chat-link"><Plus size={13} style={{ marginRight: 8 }} />Connect Gmail</a>}
       <Link href="/inbox/accounts" className="chat-link"><Settings2 size={13} style={{ marginRight: 8 }} />Add or manage</Link>
     </div>
   );
@@ -36,7 +37,7 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
         <PageHead eyebrow="Mail" title="Inbox" />
         <div className="card" style={{ textAlign: "center", padding: 40 }}>
           <h2 className="h1" style={{ fontSize: 26 }}>Connect a mailbox.</h2>
-          <p className="sub" style={{ marginBottom: 18 }}>Add your 20i or cPanel mailboxes{googleConfigured() ? " or Gmail" : ""}. Each person connects their own.</p>
+          <p className="sub" style={{ marginBottom: 18 }}>Add your 20i or cPanel mailboxes{gOk ? " or Gmail" : ""}. Each person connects their own.</p>
           <Link className="btn primary" href="/inbox/accounts"><Plus /> Add mailbox</Link>
         </div>
       </>

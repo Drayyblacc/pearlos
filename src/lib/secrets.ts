@@ -1,0 +1,60 @@
+import "server-only";
+import { eq } from "drizzle-orm";
+import { db, t } from "@/db";
+import { decrypt, encrypt } from "./crypto";
+
+/** Connection keys the owner manages inside Settings. Stored encrypted; a value in the server environment is used as a fallback. */
+export const SECRET_FIELDS = {
+  ANTHROPIC_API_KEY: { label: "Claude API key", group: "anthropic", hint: "console.anthropic.com, API Keys" },
+  OPENROUTER_API_KEY: { label: "OpenRouter API key", group: "openrouter", hint: "openrouter.ai/keys" },
+  OLLAMA_URL: { label: "Local AI address", group: "ollama", hint: "Leave empty for this computer (http://localhost:11434)" },
+  FISH_AUDIO_API_KEY: { label: "Fish Audio API key", group: "fish", hint: "fish.audio, API keys" },
+  FISH_AUDIO_VOICE_ID: { label: "Fish Audio voice ID", group: "fish", hint: "Optional, the voice to use" },
+  GOOGLE_CLIENT_ID: { label: "Google OAuth client ID", group: "google", hint: "console.cloud.google.com, Credentials" },
+  GOOGLE_CLIENT_SECRET: { label: "Google OAuth client secret", group: "google", hint: "Same place as the client ID" },
+} as const;
+export type SecretName = keyof typeof SECRET_FIELDS;
+const PLAIN: SecretName[] = ["OLLAMA_URL", "FISH_AUDIO_VOICE_ID"]; // not sensitive, may be shown in full
+
+let cache: { at: number; values: Partial<Record<SecretName, string>> } | null = null;
+
+async function load() {
+  if (cache && Date.now() - cache.at < 5000) return cache.values;
+  const [row] = await db.select().from(t.settings).where(eq(t.settings.key, "secrets"));
+  const stored = (row?.value ?? {}) as Record<string, string>;
+  const values: Partial<Record<SecretName, string>> = {};
+  for (const k of Object.keys(SECRET_FIELDS) as SecretName[]) {
+    if (stored[k]) {
+      try { values[k] = decrypt(stored[k]); } catch { /* key was encrypted with another secret, ignore */ }
+    }
+  }
+  cache = { at: Date.now(), values };
+  return values;
+}
+
+export async function getSecret(name: SecretName): Promise<string | undefined> {
+  return (await load())[name] || process.env[name] || undefined;
+}
+
+/** What Settings may show: never the value, only whether it is set, where it comes from, and the last 4 characters. */
+export async function secretStatus() {
+  const vals = await load();
+  return Object.fromEntries((Object.keys(SECRET_FIELDS) as SecretName[]).map((k) => {
+    const v = vals[k] || process.env[k];
+    const source = vals[k] ? "app" : process.env[k] ? "server file" : null;
+    return [k, { set: !!v, source, preview: v ? (PLAIN.includes(k) ? v : `••••${v.slice(-4)}`) : "" }];
+  })) as Record<SecretName, { set: boolean; source: string | null; preview: string }>;
+}
+
+export async function saveSecrets(changes: Partial<Record<SecretName, string | null>>) {
+  const [row] = await db.select().from(t.settings).where(eq(t.settings.key, "secrets"));
+  const stored = { ...((row?.value ?? {}) as Record<string, string>) };
+  for (const [k, v] of Object.entries(changes)) {
+    if (v === null) delete stored[k];
+    else if (v) stored[k] = encrypt(v);
+  }
+  await db.insert(t.settings).values({ key: "secrets", value: stored }).onConflictDoUpdate({ target: t.settings.key, set: { value: stored } });
+  cache = null;
+}
+
+export const ollamaBase = async () => ((await getSecret("OLLAMA_URL")) || "http://localhost:11434").replace(/\/$/, "");

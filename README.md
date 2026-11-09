@@ -86,6 +86,8 @@ Database changes are applied automatically when the app starts.
 
 ## Try it on your own computer
 
+All API keys and connections are set inside the app under Settings, Connections. A .env file is optional.
+
 Needs Node 20 or newer. No database install required, one is built in.
 
 ```sh

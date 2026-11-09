@@ -1,4 +1,5 @@
 import "server-only";
+import { getSecret, ollamaBase } from "@/lib/secrets";
 
 export type Provider = "ollama" | "anthropic" | "openrouter";
 export const PROVIDERS: Record<Provider, { label: string; local: boolean }> = {
@@ -25,10 +26,10 @@ const PRICES: Record<string, [number, number]> = {
   "claude-opus-5-5": [5, 25],
 };
 
-export function providerConfigured(p: Provider) {
-  if (p === "anthropic") return !!process.env.ANTHROPIC_API_KEY;
-  if (p === "openrouter") return !!process.env.OPENROUTER_API_KEY;
-  return !!(process.env.OLLAMA_URL || "http://localhost:11434");
+export async function providerConfigured(p: Provider) {
+  if (p === "anthropic") return !!(await getSecret("ANTHROPIC_API_KEY"));
+  if (p === "openrouter") return !!(await getSecret("OPENROUTER_API_KEY"));
+  return true;
 }
 
 export async function chat(opts: {
@@ -40,8 +41,8 @@ export async function chat(opts: {
 
 /* ---------------- Anthropic Messages API ---------------- */
 async function anthropicChat({ model, system, turns, tools, signal }: Parameters<typeof chat>[0]): Promise<ChatResult> {
-  const key = process.env.ANTHROPIC_API_KEY;
-  if (!key) throw new Error("ANTHROPIC_API_KEY is not set on the server.");
+  const key = await getSecret("ANTHROPIC_API_KEY");
+  if (!key) throw new Error("No Claude API key yet. The owner can add it in Settings, Connections.");
   const messages: { role: "user" | "assistant"; content: unknown }[] = [];
   for (const t of turns) {
     if (t.role === "user") messages.push({ role: "user", content: t.content });
@@ -80,11 +81,12 @@ async function anthropicChat({ model, system, turns, tools, signal }: Parameters
 /* ---------------- OpenAI compatible: OpenRouter and Ollama ---------------- */
 async function openAiCompatibleChat({ provider, model, system, turns, tools, signal }: Parameters<typeof chat>[0]): Promise<ChatResult> {
   const isOR = provider === "openrouter";
-  const base = isOR ? "https://openrouter.ai/api/v1" : `${(process.env.OLLAMA_URL || "http://localhost:11434").replace(/\/$/, "")}/v1`;
+  const base = isOR ? "https://openrouter.ai/api/v1" : `${await ollamaBase()}/v1`;
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (isOR) {
-    if (!process.env.OPENROUTER_API_KEY) throw new Error("OPENROUTER_API_KEY is not set on the server.");
-    headers.authorization = `Bearer ${process.env.OPENROUTER_API_KEY}`;
+    const orKey = await getSecret("OPENROUTER_API_KEY");
+    if (!orKey) throw new Error("No OpenRouter key yet. The owner can add it in Settings, Connections.");
+    headers.authorization = `Bearer ${orKey}`;
     headers["x-title"] = process.env.NEXT_PUBLIC_APP_NAME || "Pearl OS";
   }
   const messages: unknown[] = [{ role: "system", content: system }];
@@ -139,7 +141,7 @@ const stripThinking = (s: string) => s.replace(/<think>[\s\S]*?<\/think>/g, "").
 
 export async function ollamaModels(): Promise<string[]> {
   try {
-    const r = await fetch(`${(process.env.OLLAMA_URL || "http://localhost:11434").replace(/\/$/, "")}/api/tags`, { signal: AbortSignal.timeout(2500) });
+    const r = await fetch(`${await ollamaBase()}/api/tags`, { signal: AbortSignal.timeout(2500) });
     if (!r.ok) return [];
     const j = await r.json();
     return (j.models ?? []).map((m: { name: string }) => m.name);

@@ -11,6 +11,7 @@ export default async function MailAccounts() {
   const user = await requireUser("inbox");
   const accounts = await myMailAccounts(user.id);
   const g = await googleFor(user.id);
+  const gOk = await googleConfigured();
   return (
     <>
       <PageHead eyebrow="Mail" title="Mailboxes" sub="Only you can read the mailboxes you connect. Emails you send are recorded in the activity log." />
@@ -30,7 +31,7 @@ export default async function MailAccounts() {
               <form action={disconnectGoogle}><button className="icon-btn" title="Disconnect"><Trash2 /></button></form>
             </div>
           )}
-          {!g && googleConfigured() && <a className="btn" href="/api/google/connect" style={{ marginTop: 12 }}>Connect Gmail</a>}
+          {!g && gOk && <a className="btn" href="/api/google/connect" style={{ marginTop: 12 }}>Connect Gmail</a>}
         </div>
         <div className="card"><div className="card-head"><span className="h2">Add a mailbox</span></div><AddMailboxForm /></div>
       </div>

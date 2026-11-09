@@ -1,7 +1,9 @@
 import { requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { saveSettingsAction } from "@/actions/settings";
-import { ollamaModels, providerConfigured } from "@/lib/ai/providers";
+import { ollamaModels } from "@/lib/ai/providers";
+import { SECRET_FIELDS, secretStatus, type SecretName } from "@/lib/secrets";
+import { Connections } from "@/components/Connections";
 import { PageHead, Field } from "@/components/ui";
 import { OwnPasswordForm } from "@/components/TeamForms";
 
@@ -9,17 +11,22 @@ export default async function SettingsPage() {
   await requireUser("settings");
   const s = await getSettings();
   const local = await ollamaModels();
-  const keys = { anthropic: providerConfigured("anthropic"), openrouter: providerConfigured("openrouter"), google: !!process.env.GOOGLE_CLIENT_ID, fish: !!process.env.FISH_AUDIO_API_KEY };
-  const pill = (ok: boolean, label: string) => <span className={`pill ${ok ? "green" : "amber"}`}><span className="dot" />{label}: {ok ? "connected" : "not set"}</span>;
+  const status = await secretStatus();
+  const appUrl = process.env.APP_URL ?? "";
+  const f = (n: SecretName, secret = true) => ({ name: n, label: SECRET_FIELDS[n].label, hint: SECRET_FIELDS[n].hint, secret, status: status[n] });
+  const groups = [
+    { id: "anthropic", title: "Claude (paid)", note: "Best quality. Pay per use.", fields: [f("ANTHROPIC_API_KEY")] },
+    { id: "openrouter", title: "OpenRouter (paid and free)", note: "One key for many models, including free ones whose names end in :free.", fields: [f("OPENROUTER_API_KEY")] },
+    { id: "ollama", title: "Local AI (free)", note: `Runs on this computer through the Ollama app. ${local.length ? `Installed: ${local.join(", ")}.` : "No models installed yet: in Terminal run ollama pull qwen3:8b"}`, fields: [f("OLLAMA_URL", false)] },
+    { id: "fish", title: "Assistant voice (Fish Audio)", note: "Optional. Without it the browser voice is used.", fields: [f("FISH_AUDIO_API_KEY"), f("FISH_AUDIO_VOICE_ID", false)] },
+    { id: "google", title: "Gmail and Google Calendar", note: `Optional. In Google Cloud create an OAuth client of type Web application with redirect address ${appUrl}/api/google/callback`, fields: [f("GOOGLE_CLIENT_ID", false), f("GOOGLE_CLIENT_SECRET")] },
+  ];
   return (
     <>
-      <PageHead eyebrow="Owner only" title="Settings" />
+      <PageHead eyebrow="Owner only" title="Settings" sub="Everything is set up here. No files to edit." />
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-head"><span className="h2">Server connections</span></div>
-        <div className="row wrap">
-          {pill(keys.anthropic, "Claude API")}{pill(keys.openrouter, "OpenRouter")}{pill(local.length > 0, `Local models (${local.length})`)}{pill(keys.google, "Google")}{pill(keys.fish, "Fish Audio voice")}
-        </div>
-        <p className="faint" style={{ marginTop: 10, marginBottom: 0 }}>API keys live in the server .env file, never in the database or browser.</p>
+        <div className="card-head"><span className="h2">Connections</span><span className="faint">20i and other mailboxes are added by each person in Inbox</span></div>
+        <Connections groups={groups} />
       </div>
       <form action={saveSettingsAction} className="stack">
         <div className="card">
