@@ -1,28 +1,30 @@
 import "server-only";
-import { and, asc, eq, gte, sql } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 import { db, t } from "@/db";
 import type { User } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
 import { logActivity } from "@/lib/log";
 import { chat, PROVIDERS, type Provider, type Turn } from "./providers";
 import { runTool, searchMemory, toolsFor } from "./tools";
+import { canUseChat } from "@/lib/chataccess";
+import { paidAllowed } from "@/lib/usage";
 import { modelOptions } from "@/lib/chatdata";
 
-export async function monthSpend(userId: string) {
-  const [r] = await db
-    .select({ total: sql<number>`coalesce(sum(${t.messages.costUsd}),0)::float` })
-    .from(t.messages)
-    .innerJoin(t.conversations, eq(t.conversations.id, t.messages.conversationId))
-    .where(and(eq(t.conversations.userId, userId), gte(t.messages.createdAt, sql`date_trunc('month', now())`)));
-  return r.total;
-}
-
 /** Works out which provider a request may use, enforcing privacy mode and per user limits. */
-export async function resolveProvider(user: User, scope: "PERSONAL" | "BUSINESS", requested?: Provider, requestedModel?: string) {
+export async function resolveProvider(user: User, scope: "PERSONAL" | "BUSINESS", requested?: Provider, requestedModel?: string, freeOnly = false) {
   const s = await getSettings();
   let p = requested && s.ai.enabled[requested] ? requested : s.ai.defaultProvider;
   if (scope === "PERSONAL" && s.ai.personalLocalOnly) p = "ollama";
   if (user.role === "MEMBER" && user.aiProviders.length && !user.aiProviders.includes(p)) p = user.aiProviders[0] as Provider;
+  if (freeOnly) {
+    // no paid allowance left: keep the chosen model if it is free, otherwise use the first free one they may use
+    let ids = (Object.keys(s.ai.enabled) as Provider[]).filter((x) => s.ai.enabled[x]);
+    if (user.role === "MEMBER" && user.aiProviders.length) ids = ids.filter((x) => user.aiProviders.includes(x));
+    const free = (await modelOptions(ids)).filter((o) => o.free);
+    const pick = free.find((o) => o.provider === requested && o.model === requestedModel) ?? free.find((o) => o.provider === "ollama") ?? free[0];
+    if (!pick) throw new Error("Your paid AI allowance for this month is used up and no free model is set up. Ask the owner to add a local model or an OpenRouter free model.");
+    return { provider: pick.provider, model: pick.model, forced: false };
+  }
   // a model can be switched at any point in a chat, but only to one on the approved list
   const allowed = (await modelOptions([p])).map((o) => o.model);
   const model = requestedModel && requested === p && allowed.includes(requestedModel) ? requestedModel : s.ai.models[p];
@@ -41,28 +43,39 @@ function friendlyError(e: Error, provider: Provider) {
 export async function runAgent(opts: { user: User; conversationId: string; text: string; provider?: Provider; model?: string }) {
   const { user, conversationId, text } = opts;
   const [conv] = await db.select().from(t.conversations).where(eq(t.conversations.id, conversationId));
-  if (!conv || conv.userId !== user.id) throw new Error("Conversation not found.");
+  if (!conv || !canUseChat(user, conv)) throw new Error("Conversation not found.");
 
-  if (user.monthlyAiCap != null && (await monthSpend(user.id)) >= user.monthlyAiCap)
-    throw new Error("Your monthly AI budget is used up. Ask the owner to raise it.");
-
+  const allowance = await paidAllowed(user);
   const s = await getSettings();
-  const { provider, model } = await resolveProvider(user, conv.scope, opts.provider, opts.model);
+  const wanted = await resolveProvider(user, conv.scope, opts.provider, opts.model);
+  const wantedFree = wanted.provider === "ollama" || wanted.model.endsWith(":free");
+  const { provider, model } = !allowance.paid && !wantedFree ? await resolveProvider(user, conv.scope, opts.provider, opts.model, true) : wanted;
+  const notice = provider !== wanted.provider || model !== wanted.model
+    ? (allowance.teamFull ? `The team's paid AI budget for this month is used up, so ${model} (free) answered.` : allowance.cap === 0 ? `Paid models are switched off for you, so ${model} (free) answered.` : `Your paid AI allowance for this month is used up, so ${model} (free) answered.`)
+    : "";
   if (!PROVIDERS[provider]) throw new Error("Unknown provider");
 
-  await db.insert(t.messages).values({ conversationId, role: "user", content: text });
+  await db.insert(t.messages).values({ conversationId, role: "user", content: text, authorId: user.id });
   if (conv.title === "New chat") {
     await db.update(t.conversations).set({ title: text.slice(0, 60) }).where(eq(t.conversations.id, conversationId));
   }
 
   const history = await db.select().from(t.messages).where(eq(t.messages.conversationId, conversationId)).orderBy(asc(t.messages.createdAt));
-  const turns: Turn[] = history.filter((m) => !(m.role === "assistant" && m.content.startsWith(FAILED_PREFIX))).slice(-30).map((m) => (m.role === "user" ? { role: "user", content: m.content } : { role: "assistant", content: m.content }));
+  // in a chat more than one person writes in, tell the model who said what
+  const authorIds = [...new Set(history.filter((m) => m.role === "user").map((m) => m.authorId ?? conv.userId))];
+  const names = authorIds.length > 1 || conv.userId !== user.id
+    ? new Map((await db.select({ id: t.users.id, name: t.users.name, role: t.users.role }).from(t.users).where(inArray(t.users.id, [...authorIds, conv.userId]))).map((u) => [u.id, u.role === "OWNER" ? `${u.name} (owner)` : u.name]))
+    : null;
+  const turns: Turn[] = history.filter((m) => !(m.role === "assistant" && m.content.startsWith(FAILED_PREFIX))).slice(-30)
+    .map((m) => (m.role === "user" ? { role: "user", content: names ? `${names.get(m.authorId ?? conv.userId) ?? "Someone"}: ${m.content}` : m.content } : { role: "assistant", content: m.content }));
 
-  const memories = await searchMemory(user, text, 10);
+  const memories = await searchMemory(user, text, 10, conv.scope);
   const system = [
     s.ai.systemPrompt,
     `Company: ${s.company.name}. Today is ${new Date().toDateString()}. Currency: ${s.currency}.`,
     `You are speaking with ${user.name} (${user.role.toLowerCase()}, ${user.email}).`,
+    names ? `Several people use this chat. ${names.get(conv.userId) ?? "A colleague"} started it. Each of their messages begins with their name. Answer the person who wrote the latest message.` : "",
+    conv.scope === "BUSINESS" && conv.sharedWith.length ? "This business chat is shared with colleagues, so never bring personal information into it." : "",
     conv.scope === "PERSONAL" ? "This is a PERSONAL chat. Do not save business data here unless asked." : "This is a BUSINESS chat.",
     memories.length ? `Relevant memory notes:\n${memories.map((m) => `- ${m.content}`).join("\n")}` : "",
     "Format answers in short paragraphs or lists. Use tools for any factual question about the business.",
@@ -92,7 +105,7 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
   }
 
   const [saved] = await db.insert(t.messages).values({
-    conversationId, role: "assistant", content: failed ? `${FAILED_PREFIX}${failed}` : finalText || "(no answer)", provider, model,
+    conversationId, role: "assistant", authorId: user.id, content: failed ? `${FAILED_PREFIX}${failed}` : finalText || "(no answer)", provider, model,
     tokensIn, tokensOut, costUsd: costKnown ? cost : null,
   }).returning();
   await db.update(t.conversations).set({ updatedAt: new Date() }).where(eq(t.conversations.id, conversationId));
@@ -101,5 +114,5 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
     summary: `${user.name} used ${PROVIDERS[provider].label} (${model})${used.length ? `, tools: ${[...new Set(used)].join(", ")}` : ""}`,
     meta: { tokensIn, tokensOut, cost: costKnown ? cost : null, scope: conv.scope },
   });
-  return saved;
+  return { ...saved, notice };
 }

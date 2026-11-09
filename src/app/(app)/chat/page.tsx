@@ -12,18 +12,18 @@ import { Act } from "@/components/Act";
 export default async function ChatHome({ searchParams }: { searchParams: Promise<{ member?: string }> }) {
   const user = await requireUser("ai");
   const { member } = await searchParams;
-  const { convs, team } = await chatShared(user);
+  const { convs, shared, team } = await chatShared(user);
   const viewing = member && user.role === "OWNER" ? (await db.select().from(t.users).where(eq(t.users.id, member)))[0] : null;
   const theirs = viewing ? await memberChats(viewing.id) : [];
   return (
     <div className="chat-layout">
-      <ChatSidebar convs={convs} owner={user.role === "OWNER"} team={team} />
+      <ChatSidebar convs={convs} shared={shared} owner={user.role === "OWNER"} team={team} />
       <div className="card" style={{ display: "grid", placeItems: "center" }}>
         {viewing ? (
           <div style={{ width: "100%", maxWidth: 640 }}>
             <div className="eyebrow">Team chats</div>
             <h2 className="h1">{viewing.name}</h2>
-            <p className="sub" style={{ marginBottom: 16 }}>Read only. You see every business chat this person has had with the assistant.</p>
+            <p className="sub" style={{ marginBottom: 16 }}>Every business chat this person has had with the assistant. Open one to read it or carry it on; your messages show as the owner&apos;s.</p>
             {theirs.length === 0 && <div className="empty">No chats yet.</div>}
             {theirs.map((c) => <Link key={c.id} href={`/chat/${c.id}`} className="row between chat-link"><span>{c.title}</span><span className="faint">{ago(c.updatedAt)}</span></Link>)}
           </div>

@@ -4,6 +4,7 @@ import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { PageHead } from "@/components/ui";
 import { DataRiver } from "@/components/DataRiver";
+import { MemoryImport } from "@/components/MemoryImport";
 import { dataFlow } from "@/lib/dataflow";
 import { addMemory, deleteMemory } from "@/actions/memory";
 import { ago } from "@/lib/format";
@@ -21,6 +22,7 @@ export default async function Memory({ searchParams }: { searchParams: Promise<{
     <>
       <PageHead eyebrow="Your knowledge, connected" title="Memory" sub="Everything the assistant can draw on. Business notes are shared with the team; personal notes are only yours." />
       <div style={{ marginBottom: 16 }}><DataRiver data={flow} canSwitch={owner} title="Your memory" /></div>
+      <MemoryImport owner={owner} />
       <div className="card">
         <div className="card-head"><span className="h2">Memory notes</span>
           <form className="row"><input className="input" name="q" placeholder="Search memory" defaultValue={q} style={{ width: 220 }} /><button className="icon-btn"><Search /></button></form>

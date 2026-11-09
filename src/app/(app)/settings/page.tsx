@@ -54,7 +54,7 @@ export default async function SettingsPage() {
             </Field>
             <Field label="Invoice number prefix"><input className="input" name="invoice_prefix" defaultValue={s.invoicePrefix} /></Field>
             <Field label="Monthly income target"><input className="input" name="monthly_target" type="number" defaultValue={s.monthlyTarget} /></Field>
-            <Field label="Team AI budget per month (USD)"><input className="input" name="ai_budget" type="number" defaultValue={s.aiMonthlyBudget} /></Field>
+            <Field label="Team paid AI budget per month (USD). Once reached, everyone except you uses free models"><input className="input" name="ai_budget" type="number" defaultValue={s.aiMonthlyBudget} /></Field>
           </div>
         </div>
         <div className="card">

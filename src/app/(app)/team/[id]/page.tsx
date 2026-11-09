@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { and, desc, eq, gt } from "drizzle-orm";
+import { and, desc, eq, gt, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { canManageUser } from "@/lib/permissions";
@@ -16,6 +16,11 @@ export default async function Member({ params }: { params: Promise<{ id: string 
   const [u] = await db.select().from(t.users).where(eq(t.users.id, id));
   if (!u || !canManageUser(actor, u) || u.id === actor.id) notFound();
   const sessions = await db.select().from(t.sessions).where(and(eq(t.sessions.userId, id), eq(t.sessions.revoked, false), gt(t.sessions.expiresAt, new Date()))).orderBy(desc(t.sessions.createdAt));
+  const [usage] = (await db.execute(sql`select coalesce(sum(m.cost_usd),0)::float as spend,
+      count(*) filter (where m.provider <> 'ollama' and m.model not like '%:free')::int as paid, count(*) filter (where m.provider = 'ollama' or m.model like '%:free')::int as free
+    from messages m join conversations c on c.id = m.conversation_id
+    where m.role = 'assistant' and coalesce(m.author_id, c.user_id) = ${id} and m.created_at >= date_trunc('month', now())`)) as unknown as { spend: number; paid: number; free: number }[];
+  const spend = Number(usage?.spend ?? 0), paidReplies = usage?.paid ?? 0, freeReplies = usage?.free ?? 0;
   const log = actor.role === "OWNER" ? await db.select().from(t.activityLog).where(eq(t.activityLog.userId, id)).orderBy(desc(t.activityLog.createdAt)).limit(40) : [];
   return (
     <>
@@ -40,7 +45,15 @@ export default async function Member({ params }: { params: Promise<{ id: string 
               <div className="row wrap">{MODS.map(([k, l]) => <label key={k} className="check"><input type="checkbox" name={`mod_${k}`} defaultChecked={u.modules.includes(k)} /> {l}</label>)}</div></div>
             <div className="field"><label>AI providers allowed (none ticked means all enabled ones)</label>
               <div className="row wrap">{[["ollama", "Local"], ["anthropic", "Claude API"], ["openrouter", "OpenRouter"]].map(([k, l]) => <label key={k} className="check"><input type="checkbox" name={`prov_${k}`} defaultChecked={u.aiProviders.includes(k)} /> {l}</label>)}</div></div>
-            <div className="field"><label>Monthly AI budget in USD (empty means no cap)</label><input className="input" name="cap" type="number" step="0.5" defaultValue={u.monthlyAiCap ?? ""} style={{ maxWidth: 200 }} /></div>
+            <div className="field"><label>Paid AI (Claude and paid OpenRouter models). Free models are always allowed.</label>
+              <div className="stack" style={{ gap: 6 }}>
+                <label className="check"><input type="radio" name="ai_mode" value="free" defaultChecked={u.monthlyAiCap === 0} /> Free models only (local and OpenRouter free)</label>
+                <label className="check"><input type="radio" name="ai_mode" value="capped" defaultChecked={u.monthlyAiCap != null && u.monthlyAiCap > 0} /> Paid up to
+                  <input className="input" name="cap" type="number" min="0.5" step="0.5" defaultValue={u.monthlyAiCap && u.monthlyAiCap > 0 ? u.monthlyAiCap : 10} style={{ width: 90, padding: "5px 8px" }} /> USD a month, then free models only</label>
+                <label className="check"><input type="radio" name="ai_mode" value="unlimited" defaultChecked={u.monthlyAiCap == null} /> Paid with no limit</label>
+              </div>
+              <span className="faint" style={{ fontSize: 12, marginTop: 4 }}>This month: ${spend.toFixed(2)} on paid AI from {paidReplies} paid and {freeReplies} free replies.</span>
+            </div>
             <div><button className="btn primary">Save access</button></div>
           </form>
         </div>

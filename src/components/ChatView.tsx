@@ -1,9 +1,9 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square, Crown, User } from "lucide-react";
 
-type Msg = { id: string; role: string; content: string; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
+type Msg = { id: string; role: string; content: string; authorId?: string | null; authorName?: string | null; authorRole?: string | null; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
 type ProviderOpt = { id: string; provider: string; model: string; label: string; free: boolean };
 
 /* minimal markdown: code blocks, bold, line breaks, bullets */
@@ -23,8 +23,9 @@ function render(text: string) {
 
 type SR = { start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; continuous: boolean; interimResults: boolean; lang: string };
 
-export function ChatView({ conversationId, initial, scope, providers, defaultProvider, forcedLocal, readOnly, userName }: {
+export function ChatView({ conversationId, initial, scope, providers, defaultProvider, forcedLocal, readOnly, userName, me, multi }: {
   conversationId: string; initial: Msg[]; scope: "PERSONAL" | "BUSINESS"; providers: ProviderOpt[]; defaultProvider: string; forcedLocal: boolean; readOnly?: boolean; userName: string;
+  me: { id: string; name: string; role: string }; multi: boolean; // multi: more than one person can write here, so show names
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(initial);
   const router = useRouter();
@@ -75,12 +76,13 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
     const body = (content ?? text).trim();
     if (!body || busy) return;
     setText(""); setError(""); setBusy(true);
-    setMsgs((m) => [...m, { id: "tmp" + Date.now(), role: "user", content: body }]);
+    setMsgs((m) => [...m, { id: "tmp" + Date.now(), role: "user", content: body, authorId: me.id, authorName: me.name, authorRole: me.role }]);
     try {
       const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId, text: body, provider: current?.provider, model: current?.model }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Request failed");
       setMsgs((m) => [...m, j.message]);
+      if (j.message.notice) setError(j.message.notice);
       if (!j.message.content.startsWith("No answer: ")) say(j.message.content);
       router.refresh(); // updates the chat title in the list on the left
     } catch (e) {
@@ -144,7 +146,14 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
           </div>
         )}
         {msgs.map((m) => (
-          <div key={m.id} className={`msg ${m.role}${m.role === "assistant" && m.content.startsWith("No answer: ") ? " failed" : ""}`}>
+          <div key={m.id} className={`msg ${m.role}${m.role === "assistant" && m.content.startsWith("No answer: ") ? " failed" : ""}${m.role === "user" && m.authorRole === "OWNER" && multi ? " by-owner" : ""}${m.role === "user" && multi && m.authorId !== me.id ? " by-other" : ""}`}>
+            {m.role === "user" && multi && (
+              <div className="meta author">
+                {m.authorRole === "OWNER" ? <Crown size={12} /> : <User size={12} />}
+                {m.authorId === me.id ? "You" : m.authorName ?? "Former member"}
+                {m.authorRole === "OWNER" && <span className="pill owner-pill">Owner</span>}
+              </div>
+            )}
             {m.role === "assistant" && (
               <div className="meta">
                 {m.provider === "ollama" ? <Cpu size={12} /> : <Cloud size={12} />} {m.model}

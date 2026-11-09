@@ -221,14 +221,42 @@ const TOOLS: Tool[] = [
     name: "search_memory", module: "ai",
     description: "Search saved memory notes by keyword.",
     parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
-    run: async ({ query }, ctx) => searchMemory(ctx.user, String(query), 15),
+    run: async ({ query }, ctx) => searchMemory(ctx.user, String(query), 15, ctx.scope),
+  },
+  {
+    name: "search_past_chats", module: "ai",
+    description: "Search earlier conversations for something discussed before: a decision, a price, a name, a plan, past work. Use it when the user refers to something from before or when the answer may be in an old chat.",
+    parameters: { type: "object", properties: { query: { type: "string" } }, required: ["query"] },
+    run: async ({ query }, ctx) => searchPastChats(ctx.user, String(query), ctx.scope),
   },
 ];
 
-/** Business memory is shared; personal memory is only ever visible to its author. */
-export async function searchMemory(user: User, query: string, limit = 12) {
+/**
+ * Chats the user may search: their own, business chats shared with them, and for the owner every team business chat.
+ * Personal chats are only searched from inside a personal chat, so they never surface where colleagues can read.
+ */
+export async function searchPastChats(user: User, query: string, scope: "PERSONAL" | "BUSINESS") {
   const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 2).slice(0, 8);
-  const visible = or(eq(t.memoryNotes.scope, "BUSINESS"), eq(t.memoryNotes.userId, user.id));
+  if (!words.length) return [];
+  const c = t.conversations;
+  const access = scope === "PERSONAL"
+    ? or(eq(c.userId, user.id), user.role === "OWNER" ? eq(c.scope, "BUSINESS") : sql`${user.id} = any(${c.sharedWith})`)
+    : and(eq(c.scope, "BUSINESS"), user.role === "OWNER" ? undefined : or(eq(c.userId, user.id), sql`${user.id} = any(${c.sharedWith})`));
+  const rows = await db.select({ chat: c.title, chatId: c.id, scope: c.scope, role: t.messages.role, content: t.messages.content, at: t.messages.createdAt, author: t.users.name })
+    .from(t.messages).innerJoin(c, eq(c.id, t.messages.conversationId)).leftJoin(t.users, eq(t.users.id, t.messages.authorId))
+    .where(and(access, or(...words.map((w) => ilike(t.messages.content, `%${w}%`)))))
+    .orderBy(desc(t.messages.createdAt)).limit(12);
+  return rows.map((r) => {
+    const i = Math.max(0, r.content.toLowerCase().indexOf(words.find((w) => r.content.toLowerCase().includes(w)) ?? ""));
+    return { chat: r.chat, when: r.at, who: r.role === "assistant" ? "assistant" : r.author ?? "user", text: r.content.slice(Math.max(0, i - 200), i + 400) };
+  });
+}
+
+/** Business memory is shared; personal memory is only ever visible to its author. */
+export async function searchMemory(user: User, query: string, limit = 12, scope: "PERSONAL" | "BUSINESS" = "PERSONAL") {
+  const words = query.toLowerCase().split(/\W+/).filter((w) => w.length > 2).slice(0, 8);
+  // in a business chat only business memory is used, so personal notes never end up where colleagues can read
+  const visible = scope === "BUSINESS" ? eq(t.memoryNotes.scope, "BUSINESS") : or(eq(t.memoryNotes.scope, "BUSINESS"), eq(t.memoryNotes.userId, user.id));
   const match = words.length ? or(...words.map((w) => ilike(t.memoryNotes.content, `%${w}%`))) : undefined;
   return db.select({ content: t.memoryNotes.content, scope: t.memoryNotes.scope, tags: t.memoryNotes.tags })
     .from(t.memoryNotes).where(match ? and(visible, match) : visible).orderBy(desc(t.memoryNotes.updatedAt)).limit(limit);

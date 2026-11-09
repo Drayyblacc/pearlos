@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, FolderKanban, CheckSquare, Receipt, MessageSquare, Brain, Inbox, CalendarDays,
-  ShieldCheck, Activity, Settings, LogOut, Compass, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse,
+  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse,
 } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
 
@@ -41,7 +41,6 @@ export function Sidebar({
   return (
     <aside className="sidebar">
       <Link href="/" className="brand">
-        <div className="brand-mark"><Compass size={16} /></div>
         <div><div className="brand-name">{appName}</div><div className="brand-sub">{tagline}</div></div>
       </Link>
       {section("Workspace", work)}

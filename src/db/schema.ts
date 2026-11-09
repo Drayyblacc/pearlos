@@ -134,6 +134,7 @@ export const conversations = pgTable("conversations", {
   title: text("title").default("New chat").notNull(),
   scope: scopeEnum("scope").default("BUSINESS").notNull(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  sharedWith: text("shared_with").array().default([]).notNull(), // colleagues who can read and write this business chat
   createdAt: created(),
   updatedAt: updated(),
 });
@@ -142,6 +143,7 @@ export const messages = pgTable("messages", {
   id: id(),
   conversationId: text("conversation_id").notNull().references(() => conversations.id, { onDelete: "cascade" }),
   role: text("role").notNull(), // user, assistant
+  authorId: text("author_id").references(() => users.id, { onDelete: "set null" }), // who wrote a user message
   content: text("content").notNull(),
   provider: text("provider"),
   model: text("model"),

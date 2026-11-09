@@ -43,7 +43,9 @@ export async function updateMember(fd: FormData) {
   const aiProviders = ["ollama", "anthropic", "openrouter"].filter((p) => fd.get(`prov_${p}`) === "on");
   let role = (str(fd.get("role")) ?? u.role) as "ADMIN" | "MEMBER";
   if (actor.role !== "OWNER") role = "MEMBER";
-  const changes = { name: str(fd.get("name")) ?? u.name, role, modules, aiProviders, monthlyAiCap: toNum(fd.get("cap")) };
+  const mode = str(fd.get("ai_mode")) ?? "unlimited";
+  const monthlyAiCap = mode === "free" ? 0 : mode === "capped" ? Math.max(0.5, toNum(fd.get("cap")) ?? 10) : null;
+  const changes = { name: str(fd.get("name")) ?? u.name, role, modules, aiProviders, monthlyAiCap };
   await db.update(t.users).set(changes).where(eq(t.users.id, u.id));
   await logActivity({ userId: actor.id, action: "update", entity: "user", entityId: u.id, summary: `${actor.name} changed access for ${u.name}`, meta: { before: { role: u.role, modules: u.modules, aiProviders: u.aiProviders, cap: u.monthlyAiCap }, after: changes } });
   revalidatePath(`/team/${u.id}`);
