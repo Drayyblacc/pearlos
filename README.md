@@ -15,11 +15,15 @@ A private business operating system for running a company with a team: clients, 
 | Inbox | Each person connects their own mailboxes: 20i, cPanel and other IMAP webmail, plus Gmail. Read, search, folders, attachments, reply in thread, send with attachments, copy saved to Sent. Email HTML is sandboxed and tracking images are blocked until you allow them |
 | Calendar | Google Calendar: view and add events |
 | Approvals (inbox agent) | Watches the mailboxes you choose and website leads from Supabase, sorts each message (service, urgency, spam), links or creates the client, drafts a reply from your Memory notes tagged pricing, help or faq. Nothing is sent until you approve. Edit, redraft with an instruction, dismiss, mark spam or turn into a task |
-| Routines | Background jobs on UK time, each with an on switch, schedule and Run now: inbox agent, Stripe payment check, monthly and yearly plans, overdue chase, morning brief, weekly report, 20i domain renewals |
+| Routines | Background jobs on UK time, each with an on switch, schedule and Run now: inbox agent, Stripe payment check, monthly and yearly plans, overdue chase, morning brief, weekly report, sales follow ups, prospecting, uptime, certificates, 20i domain renewals |
 | Alerts | Telegram, WhatsApp (Twilio) and email: new enquiries, morning brief, weekly report, payments, overdue |
 | Billing | Stripe payment link per invoice, payments recorded automatically, recurring plans raise invoices, invoice and reminder emails wait in Approvals |
 | Hosting | 20i Reseller API, read only: hosting packages and domains by expiry |
-| Web | The assistant can search the web (Brave or Tavily key) and read public pages; private network addresses are refused |
+| Web | The assistant can search the web (Brave, Tavily or Firecrawl key) and read public pages; private network addresses are refused |
+| Firecrawl | Optional. Reads sites that block simple readers or are built in JavaScript, lists every page on a site, and works as a search provider. Only used when a normal read fails, so credits are spent only when needed. Works with firecrawl.dev or a self hosted Firecrawl |
+| Pipeline | Deals by stage (lead, contacted, quoted, negotiating, won, lost) with value. After an email goes out the deal moves to contacted and a follow up is drafted after the set number of days, up to 3, each waiting in Approvals |
+| Prospects | Each morning the agent searches your chosen phrases, reads each business website, scores it out of 10 with the weaknesses it found (no https, not mobile ready, old copyright, no contact form) and drafts an approach email and call script. Call list for those with a phone number. Every approach carries an opt out line; a reply like "no thanks" puts the business on the do not contact list and blocks any further email |
+| Monitoring | Checks client websites every 5 minutes (retries once before calling a site down), alerts when down and when back, SSL expiry warning 14 days ahead, 24 hour and 30 day uptime, import from 20i, public status page at /status showing only names and status |
 | Team | Add people, set role, choose which areas each person can open, limit AI providers and monthly AI spend, suspend, reset password, sign out all devices |
 | Activity log | Every sign in, change, email sent and AI action, with before and after details, filter and CSV export. Owner only |
 | Settings | Company details for invoices, currency, targets, AI models and privacy mode. Owner only |
