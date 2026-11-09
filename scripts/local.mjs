@@ -29,10 +29,32 @@ const secretFile = join(dir, "secret");
 if (!existsSync(secretFile)) writeFileSync(secretFile, randomBytes(32).toString("hex"));
 const secret = readFileSync(secretFile, "utf8").trim();
 
-const pg = new EmbeddedPostgres({ databaseDir: dataDir, user: "pearl", password: "pearl", port: DB_PORT, persistent: true, onLog: () => {} });
+// A database left running by an earlier copy that was closed without Ctrl+C keeps the data folder locked. Stop it first.
+const lock = join(dataDir, "postmaster.pid");
+if (existsSync(lock)) {
+  const pid = Number(readFileSync(lock, "utf8").split("\n")[0]);
+  let alive = false;
+  try { if (pid > 0) { process.kill(pid, 0); alive = true; } } catch { /* not running */ }
+  if (alive) {
+    console.log("Stopping the database left running by an earlier start...");
+    try { process.kill(pid, "SIGINT"); } catch { /* already gone */ }
+    for (let i = 0; i < 40 && existsSync(lock); i++) await new Promise((r) => setTimeout(r, 250));
+  }
+}
+
+const pgLog = [];
+const pg = new EmbeddedPostgres({ databaseDir: dataDir, user: "pearl", password: "pearl", port: DB_PORT, persistent: true, onLog: (m) => pgLog.push(String(m)), onError: (m) => pgLog.push(String(m)) });
 const fresh = !existsSync(join(dataDir, "PG_VERSION"));
-if (fresh) { console.log("Setting up the local database (first run only)..."); await pg.initialise(); }
-await pg.start();
+try {
+  if (fresh) { console.log("Setting up the local database (first run only)..."); await pg.initialise(); }
+  await pg.start();
+} catch (e) {
+  console.error("\nThe local database would not start.");
+  console.error(pgLog.slice(-8).join("\n") || String(e));
+  console.error("\nTry: close every Terminal window, open a new one, go to the Pearl Os folder and run npm run local again.");
+  console.error("If it still fails, restart the Mac once, or send this message to support.\n");
+  process.exit(1);
+}
 if (fresh) await pg.createDatabase("pearl");
 
 const env = {
@@ -53,8 +75,8 @@ const newest = (d) => readdirSync(d, { withFileTypes: true }).reduce((m, e) => M
 const buildId = join(root, ".next", "BUILD_ID");
 const stale = !existsSync(buildId) || Math.max(newest(join(root, "src")), statSync(join(root, "package.json")).mtimeMs) > statSync(buildId).mtimeMs;
 if (stale || process.argv.includes("--build")) {
-  console.log("Building the app, this takes about a minute...");
-  if (run([nextBin, "build"]).status !== 0) { await pg.stop(); process.exit(1); }
+  console.log("Building the app, this takes a minute or two...");
+  if (run([nextBin, "build"]).status !== 0) { console.error("\nThe build failed. Copy the red text above and send it over."); await pg.stop(); process.exit(1); }
 }
 
 console.log(`\n  Pearl OS is running at http://localhost:${PORT}\n  Press Ctrl+C to stop.\n`);
