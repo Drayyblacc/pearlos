@@ -270,3 +270,15 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .dr-lbl { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
 .dr-node.off { opacity: .35; }
 @media (max-width: 1000px) { .dr { grid-template-columns: 1fr; } .dr-lbl, .dr-axis { display: none; } }
+
+/* chat pages: the page itself stays still; only the message list scrolls, the model bar and the message box stay put */
+html:has(.chat-layout), body:has(.chat-layout) { height: 100%; overflow: hidden; overscroll-behavior: none; }
+.shell:has(.chat-layout) { height: 100dvh; min-height: 0; }
+.main:has(.chat-layout) { height: 100dvh; overflow: hidden; }
+.content:has(.chat-layout) { flex: 1; min-height: 0; margin-bottom: 0; padding-bottom: 16px; display: flex; flex-direction: column; }
+.content:has(.chat-layout) > .chat-layout { flex: 1; min-height: 0; height: auto; }
+.chat-layout > * { min-height: 0; }
+.messages { overscroll-behavior: contain; min-height: 0; }
+.shell:has(.chat-layout) .sidebar { height: 100dvh; overflow-y: auto; }
+@media (max-width: 900px) { .content:has(.chat-layout) > .chat-layout { grid-template-columns: 1fr; } .content:has(.chat-layout) .chat-list { display: none; } }
+.chat-layout > .card, .chat-layout > aside { overflow-y: auto; }
