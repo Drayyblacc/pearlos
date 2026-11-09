@@ -23,6 +23,8 @@ export const users = pgTable("users", {
   // AI providers a member may use; empty array means every enabled provider
   aiProviders: text("ai_providers").array().default([]).notNull(),
   monthlyAiCap: doublePrecision("monthly_ai_cap"),
+  dailyAiCap: doublePrecision("daily_ai_cap"), // paid AI limit per day in USD; empty means no daily limit
+  weeklyAiCap: doublePrecision("weekly_ai_cap"), // per week (Monday to Sunday)
   active: boolean("active").default(true).notNull(),
   lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
   createdAt: created(),

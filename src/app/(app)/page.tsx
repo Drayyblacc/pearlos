@@ -49,7 +49,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
 
   const local = s.ai.defaultProvider === "ollama";
   const flow = await dataFlow(user.id);
-  const budget = owner ? s.aiMonthlyBudget : (user.monthlyAiCap ?? s.aiMonthlyBudget);
+  const budget = owner ? s.aiMonthlyBudget : (user.monthlyAiCap || s.aiMonthlyBudget);
   const target = s.monthlyTarget || 1;
   const thisMonthIncome = fin?.months.at(-1)?.income ?? 0;
 
@@ -64,7 +64,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <Link href="/chat" className="btn sm ghost">Open chat <ArrowUpRight /></Link>
           </div>
           <div className="grid g2">
-            <Gauge icon={Bot} label={`$${ai.cost.toFixed(2)}`} sub={`of $${budget} budget · ${ai.calls} replies`} value={ai.cost} max={budget} />
+            <Gauge icon={Bot} label={`$${ai.cost.toFixed(2)}`} sub={budget ? `of $${budget} a month · ${ai.calls} replies` : `${ai.calls} replies this month`} value={ai.cost} max={budget || 1} />
             <Gauge icon={Cpu} label={`${ai.calls ? Math.round((ai.localCalls / ai.calls) * 100) : 0}%`} sub={`run locally · ${Math.round(ai.tokens / 1000)}k tokens`} value={ai.localCalls} max={Math.max(1, ai.calls)} colors={["#48d6e8", "#8b7bff"]} />
           </div>
         </div>

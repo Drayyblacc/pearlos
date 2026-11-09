@@ -5,10 +5,13 @@ import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { canManageUser } from "@/lib/permissions";
 import { PageHead, Status } from "@/components/ui";
-import { ResetPasswordForm, MODS } from "@/components/TeamForms";
+import { ResetPasswordForm } from "@/components/TeamForms";
+import { MODULES } from "@/lib/permissions";
+const MODS = Object.entries(MODULES) as [string, string][];
 import { updateMember, setActive, signOutEverywhere, deleteMember } from "@/actions/team";
 import { ago, dateTime } from "@/lib/format";
 import { Act } from "@/components/Act";
+import { spendSummary } from "@/lib/usage";
 
 export default async function Member({ params }: { params: Promise<{ id: string }> }) {
   const actor = await requireUser("team");
@@ -16,11 +19,11 @@ export default async function Member({ params }: { params: Promise<{ id: string 
   const [u] = await db.select().from(t.users).where(eq(t.users.id, id));
   if (!u || !canManageUser(actor, u) || u.id === actor.id) notFound();
   const sessions = await db.select().from(t.sessions).where(and(eq(t.sessions.userId, id), eq(t.sessions.revoked, false), gt(t.sessions.expiresAt, new Date()))).orderBy(desc(t.sessions.createdAt));
-  const [usage] = (await db.execute(sql`select coalesce(sum(m.cost_usd),0)::float as spend,
-      count(*) filter (where m.provider <> 'ollama' and m.model not like '%:free')::int as paid, count(*) filter (where m.provider = 'ollama' or m.model like '%:free')::int as free
+  const [counts] = (await db.execute(sql`select count(*) filter (where m.provider <> 'ollama' and m.model not like '%:free')::int as paid, count(*) filter (where m.provider = 'ollama' or m.model like '%:free')::int as free
     from messages m join conversations c on c.id = m.conversation_id
-    where m.role = 'assistant' and coalesce(m.author_id, c.user_id) = ${id} and m.created_at >= date_trunc('month', now())`)) as unknown as { spend: number; paid: number; free: number }[];
-  const spend = Number(usage?.spend ?? 0), paidReplies = usage?.paid ?? 0, freeReplies = usage?.free ?? 0;
+    where m.role = 'assistant' and coalesce(m.author_id, c.user_id) = ${id} and m.created_at >= date_trunc('month', now())`)) as unknown as { paid: number; free: number }[];
+  const paidReplies = counts?.paid ?? 0, freeReplies = counts?.free ?? 0;
+  const usage = await spendSummary(id);
   const log = actor.role === "OWNER" ? await db.select().from(t.activityLog).where(eq(t.activityLog.userId, id)).orderBy(desc(t.activityLog.createdAt)).limit(40) : [];
   return (
     <>
@@ -46,13 +49,21 @@ export default async function Member({ params }: { params: Promise<{ id: string 
             <div className="field"><label>AI providers allowed (none ticked means all enabled ones)</label>
               <div className="row wrap">{[["ollama", "Local"], ["anthropic", "Claude API"], ["openrouter", "OpenRouter"]].map(([k, l]) => <label key={k} className="check"><input type="checkbox" name={`prov_${k}`} defaultChecked={u.aiProviders.includes(k)} /> {l}</label>)}</div></div>
             <div className="field"><label>Paid AI (Claude and paid OpenRouter models). Free models are always allowed.</label>
-              <div className="stack" style={{ gap: 6 }}>
+              <div className="stack" style={{ gap: 8 }}>
                 <label className="check"><input type="radio" name="ai_mode" value="free" defaultChecked={u.monthlyAiCap === 0} /> Free models only (local and OpenRouter free)</label>
-                <label className="check"><input type="radio" name="ai_mode" value="capped" defaultChecked={u.monthlyAiCap != null && u.monthlyAiCap > 0} /> Paid up to
-                  <input className="input" name="cap" type="number" min="0.5" step="0.5" defaultValue={u.monthlyAiCap && u.monthlyAiCap > 0 ? u.monthlyAiCap : 10} style={{ width: 90, padding: "5px 8px" }} /> USD a month, then free models only</label>
-                <label className="check"><input type="radio" name="ai_mode" value="unlimited" defaultChecked={u.monthlyAiCap == null} /> Paid with no limit</label>
+                <label className="check"><input type="radio" name="ai_mode" value="capped" defaultChecked={u.monthlyAiCap !== 0 && (u.dailyAiCap != null || u.weeklyAiCap != null || u.monthlyAiCap != null)} /> Paid with limits, then free models until the limit resets</label>
+                <div className="row wrap" style={{ gap: 10, paddingLeft: 26 }}>
+                  {([["cap_day", "Per day", u.dailyAiCap, usage.day], ["cap_week", "Per week", u.weeklyAiCap, usage.week], ["cap_month", "Per month", u.monthlyAiCap && u.monthlyAiCap > 0 ? u.monthlyAiCap : null, usage.month]] as const).map(([k, l, v, spent]) => (
+                    <label key={k} className="stack" style={{ gap: 3 }}>
+                      <span className="faint" style={{ fontSize: 12 }}>{l} (USD)</span>
+                      <input className="input" name={k} type="number" min="0" step="0.5" placeholder="no limit" defaultValue={v ?? ""} style={{ width: 110, padding: "6px 8px" }} />
+                      <span className="faint" style={{ fontSize: 11 }}>used ${spent.toFixed(2)}</span>
+                    </label>
+                  ))}
+                </div>
+                <label className="check"><input type="radio" name="ai_mode" value="unlimited" defaultChecked={u.monthlyAiCap == null && u.dailyAiCap == null && u.weeklyAiCap == null} /> Paid with no limit</label>
               </div>
-              <span className="faint" style={{ fontSize: 12, marginTop: 4 }}>This month: ${spend.toFixed(2)} on paid AI from {paidReplies} paid and {freeReplies} free replies.</span>
+              <span className="faint" style={{ fontSize: 12, marginTop: 4 }}>This month: {paidReplies} paid and {freeReplies} free replies. Days reset at midnight, weeks on Monday, months on the 1st.</span>
             </div>
             <div><button className="btn primary">Save access</button></div>
           </form>

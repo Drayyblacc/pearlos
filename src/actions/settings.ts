@@ -35,7 +35,9 @@ export async function saveSettingsAction(fd: FormData) {
   s.currency = str(fd.get("currency")) ?? "GBP";
   s.invoicePrefix = str(fd.get("invoice_prefix")) ?? "INV";
   s.monthlyTarget = toNum(fd.get("monthly_target")) ?? s.monthlyTarget;
-  s.aiMonthlyBudget = toNum(fd.get("ai_budget")) ?? s.aiMonthlyBudget;
+  s.aiMonthlyBudget = toNum(fd.get("ai_budget")) ?? 0;
+  s.aiDailyBudget = toNum(fd.get("ai_budget_day")) ?? 0;
+  s.aiWeeklyBudget = toNum(fd.get("ai_budget_week")) ?? 0;
   s.ai.defaultProvider = (str(fd.get("ai_default")) as Provider) ?? s.ai.defaultProvider;
   s.ai.models = {
     ollama: str(fd.get("model_ollama")) ?? s.ai.models.ollama,

@@ -43,11 +43,15 @@ export async function updateMember(fd: FormData) {
   const aiProviders = ["ollama", "anthropic", "openrouter"].filter((p) => fd.get(`prov_${p}`) === "on");
   let role = (str(fd.get("role")) ?? u.role) as "ADMIN" | "MEMBER";
   if (actor.role !== "OWNER") role = "MEMBER";
+  // free: monthly 0. limits: any mix of day, week and month (empty box = no limit for that period). unlimited: all empty
   const mode = str(fd.get("ai_mode")) ?? "unlimited";
-  const monthlyAiCap = mode === "free" ? 0 : mode === "capped" ? Math.max(0.5, toNum(fd.get("cap")) ?? 10) : null;
-  const changes = { name: str(fd.get("name")) ?? u.name, role, modules, aiProviders, monthlyAiCap };
+  const lim = (k: string) => { const n = toNum(fd.get(k)); return n != null && n > 0 ? n : null; };
+  let caps = { dailyAiCap: null as number | null, weeklyAiCap: null as number | null, monthlyAiCap: null as number | null };
+  if (mode === "free") caps = { dailyAiCap: null, weeklyAiCap: null, monthlyAiCap: 0 };
+  else if (mode === "capped") caps = { dailyAiCap: lim("cap_day"), weeklyAiCap: lim("cap_week"), monthlyAiCap: lim("cap_month") };
+  const changes = { name: str(fd.get("name")) ?? u.name, role, modules, aiProviders, ...caps };
   await db.update(t.users).set(changes).where(eq(t.users.id, u.id));
-  await logActivity({ userId: actor.id, action: "update", entity: "user", entityId: u.id, summary: `${actor.name} changed access for ${u.name}`, meta: { before: { role: u.role, modules: u.modules, aiProviders: u.aiProviders, cap: u.monthlyAiCap }, after: changes } });
+  await logActivity({ userId: actor.id, action: "update", entity: "user", entityId: u.id, summary: `${actor.name} changed access for ${u.name}`, meta: { before: { role: u.role, modules: u.modules, aiProviders: u.aiProviders, caps: { day: u.dailyAiCap, week: u.weeklyAiCap, month: u.monthlyAiCap } }, after: changes } });
   revalidatePath(`/team/${u.id}`);
 }
 

@@ -54,7 +54,13 @@ export default async function SettingsPage() {
             </Field>
             <Field label="Invoice number prefix"><input className="input" name="invoice_prefix" defaultValue={s.invoicePrefix} /></Field>
             <Field label="Monthly income target"><input className="input" name="monthly_target" type="number" defaultValue={s.monthlyTarget} /></Field>
-            <Field label="Team paid AI budget per month (USD). Once reached, everyone except you uses free models"><input className="input" name="ai_budget" type="number" defaultValue={s.aiMonthlyBudget} /></Field>
+            <Field label="Team paid AI budget (USD). When any limit is reached, everyone except you uses free models until it resets. Leave empty for no limit" full>
+              <div className="row wrap" style={{ gap: 10 }}>
+                <label className="row" style={{ gap: 6 }}><span className="faint">Per day</span><input className="input" name="ai_budget_day" type="number" min="0" step="0.5" defaultValue={s.aiDailyBudget || ""} style={{ width: 110 }} /></label>
+                <label className="row" style={{ gap: 6 }}><span className="faint">Per week</span><input className="input" name="ai_budget_week" type="number" min="0" step="0.5" defaultValue={s.aiWeeklyBudget || ""} style={{ width: 110 }} /></label>
+                <label className="row" style={{ gap: 6 }}><span className="faint">Per month</span><input className="input" name="ai_budget" type="number" min="0" step="0.5" defaultValue={s.aiMonthlyBudget || ""} style={{ width: 110 }} /></label>
+              </div>
+            </Field>
           </div>
         </div>
         <div className="card">

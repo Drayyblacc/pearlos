@@ -51,7 +51,7 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
   const wantedFree = wanted.provider === "ollama" || wanted.model.endsWith(":free");
   const { provider, model } = !allowance.paid && !wantedFree ? await resolveProvider(user, conv.scope, opts.provider, opts.model, true) : wanted;
   const notice = provider !== wanted.provider || model !== wanted.model
-    ? (allowance.teamFull ? `The team's paid AI budget for this month is used up, so ${model} (free) answered.` : allowance.cap === 0 ? `Paid models are switched off for you, so ${model} (free) answered.` : `Your paid AI allowance for this month is used up, so ${model} (free) answered.`)
+    ? `${allowance.reason}, so ${model} (free) answered.`
     : "";
   if (!PROVIDERS[provider]) throw new Error("Unknown provider");
 

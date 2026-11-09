@@ -8,6 +8,8 @@ export type AppSettings = {
   invoicePrefix: string;
   monthlyTarget: number;
   aiMonthlyBudget: number;
+  aiDailyBudget: number; // 0 means no daily team limit
+  aiWeeklyBudget: number;
   prospecting: { queries: string[]; perRun: number; offer: string; exclude: string[] };
   alerts: { telegram: boolean; whatsapp: boolean; email: boolean; emailTo: string; emailFromAccountId: string };
   agent: {
@@ -37,6 +39,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoicePrefix: "INV",
   monthlyTarget: 10000,
   aiMonthlyBudget: 50,
+  aiDailyBudget: 0,
+  aiWeeklyBudget: 0,
   prospecting: {
     queries: [],
     perRun: 5,

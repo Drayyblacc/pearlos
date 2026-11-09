@@ -1,9 +1,10 @@
 "use client";
+import { MODULES } from "@/lib/permissions";
+const MODS = Object.entries(MODULES) as [string, string][];
 import { useActionState } from "react";
 import { KeyRound, UserPlus } from "lucide-react";
 import { inviteMember, resetPassword, changeOwnPassword, type TeamState } from "@/actions/team";
 
-const MODS: [string, string][] = [["clients", "Clients"], ["projects", "Projects and tasks"], ["finance", "Invoices and finance"], ["ai", "AI chat"], ["memory", "Memory"], ["inbox", "Inbox"], ["calendar", "Calendar"]];
 
 function Created({ s }: { s: TeamState }) {
   if (!s?.created) return null;
@@ -61,4 +62,3 @@ export function OwnPasswordForm() {
   );
 }
 
-export { MODS };
