@@ -25,10 +25,12 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can("memory") ? [{ key: "memory", href: "/memory", label: "Memory" } as NavItem] : []),
   ];
   const tools: NavItem[] = [
+    ...(can("sales") ? [{ key: "pipeline", href: "/pipeline", label: "Pipeline" } as NavItem, { key: "prospects", href: "/prospects", label: "Prospects" } as NavItem] : []),
     ...(can("clients") ? [{ key: "clients", href: "/clients", label: "Clients" } as NavItem] : []),
     ...(can("projects") ? [{ key: "projects", href: "/projects", label: "Projects" } as NavItem, { key: "tasks", href: "/tasks", label: "My tasks" } as NavItem] : []),
     ...(can("finance") ? [{ key: "finance", href: "/finance", label: "Finance" } as NavItem] : []),
     ...(can("hosting") ? [{ key: "hosting", href: "/hosting", label: "Hosting" } as NavItem] : []),
+    ...(can("monitors") ? [{ key: "monitors", href: "/monitors", label: "Monitoring" } as NavItem] : []),
   ];
   const admin: NavItem[] = [
     ...(can("team") ? [{ key: "team", href: "/team", label: "Team" } as NavItem] : []),

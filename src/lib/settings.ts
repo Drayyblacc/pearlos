@@ -8,6 +8,7 @@ export type AppSettings = {
   invoicePrefix: string;
   monthlyTarget: number;
   aiMonthlyBudget: number;
+  prospecting: { queries: string[]; perRun: number; offer: string; exclude: string[] };
   alerts: { telegram: boolean; whatsapp: boolean; email: boolean; emailTo: string; emailFromAccountId: string };
   agent: {
     // instructions the inbox agent follows when it sorts mail and drafts replies
@@ -36,6 +37,12 @@ export const DEFAULT_SETTINGS: AppSettings = {
   invoicePrefix: "INV",
   monthlyTarget: 10000,
   aiMonthlyBudget: 50,
+  prospecting: {
+    queries: [],
+    perRun: 5,
+    offer: "We build fast, mobile friendly websites and handle hosting, email and IT for small businesses, with free migration from your current host.",
+    exclude: [],
+  },
   alerts: { telegram: true, whatsapp: true, email: true, emailTo: "", emailFromAccountId: "" },
   agent: {
     instructions:
@@ -68,6 +75,7 @@ export async function getSettings(): Promise<AppSettings> {
     ...v,
     company: { ...DEFAULT_SETTINGS.company, ...v.company },
     alerts: { ...DEFAULT_SETTINGS.alerts, ...v.alerts },
+    prospecting: { ...DEFAULT_SETTINGS.prospecting, ...v.prospecting },
     agent: { ...DEFAULT_SETTINGS.agent, ...v.agent },
     ai: {
       ...DEFAULT_SETTINGS.ai,

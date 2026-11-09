@@ -138,6 +138,11 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
       const r = await webSearch("Leeds weather today", 3);
       return { ok: `Web search works: ${r.length} results.` };
     }
+    if (which === "firecrawl") {
+      const { testFirecrawl } = await import("@/lib/web");
+      const title = await testFirecrawl();
+      return { ok: `Firecrawl works: read "${title}".` };
+    }
     if (which === "twentyi") { const n = await testTwentyi(); return { ok: `Connected to 20i: ${n} hosting packages found.` }; }
     if (which === "google") {
       const ok = (await getSecret("GOOGLE_CLIENT_ID")) && (await getSecret("GOOGLE_CLIENT_SECRET"));

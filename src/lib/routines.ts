@@ -10,6 +10,9 @@ import { listDomains } from "./twentyi";
 import { getSecret } from "./secrets";
 import { getSettings } from "./settings";
 import { money } from "./format";
+import { runFollowUps } from "./sales";
+import { runProspecting } from "./prospecting";
+import { runCertificates, runUptime } from "./monitoring";
 
 type Def = { key: string; name: string; description: string; everyMinutes?: number; atTime?: string; weekday?: number; run: () => Promise<string> };
 
@@ -49,6 +52,26 @@ export const ROUTINES: Def[] = [
     key: "weekly_report", name: "Weekly report", atTime: "08:00", weekday: 1,
     description: "Every Monday: last week's enquiries, replies sent, money in and out, and what is overdue.",
     run: async () => { const text = await weeklyReport(); await notify("Weekly report", text); return "Sent"; },
+  },
+  {
+    key: "follow_ups", name: "Sales follow-ups", atTime: "10:00",
+    description: "Deals where the client has gone quiet get a follow-up email drafted for approval, at most three times, then you are told to call or close.",
+    run: async () => { const r = await runFollowUps(); return `${r.drafted.length} follow-ups drafted${r.quiet.length ? `, ${r.quiet.length} deals gone quiet` : ""}`; },
+  },
+  {
+    key: "prospecting", name: "Prospecting agent", atTime: "06:30",
+    description: "Searches for businesses that match your searches, checks their websites, scores them and drafts an approach. Nothing is sent until you approve.",
+    run: async () => { const r = await runProspecting(); return "note" in r && r.note ? r.note : `${r.added} new prospects${r.problems?.length ? `; problems: ${r.problems.slice(0, 2).join("; ")}` : ""}`; },
+  },
+  {
+    key: "uptime", name: "Website uptime", everyMinutes: 5,
+    description: "Checks every monitored website. Alerts you when one goes down and when it comes back.",
+    run: runUptime,
+  },
+  {
+    key: "certificates", name: "SSL certificates", atTime: "06:00",
+    description: "Checks each https website's certificate and warns you 14 days before it expires.",
+    run: runCertificates,
   },
   {
     key: "renewals", name: "Domain renewals (20i)", atTime: "08:15",

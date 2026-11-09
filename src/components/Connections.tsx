@@ -27,7 +27,7 @@ export function Connections({ groups }: { groups: Group[] }) {
       <form action={action} id="connections" />
       <div className="grid g2">
         {groups.map((g) => {
-          const connected = g.id === "web" ? g.fields.some((f) => f.status.set) : g.fields.filter((f) => f.secret).every((f) => f.status.set) && g.fields.some((f) => f.status.set);
+          const connected = g.id === "web" || g.id === "firecrawl" ? g.fields.some((f) => f.status.set) : g.fields.filter((f) => f.secret).every((f) => f.status.set) && g.fields.some((f) => f.status.set);
           return (
             <div key={g.id} className="card flat">
               <div className="card-head">

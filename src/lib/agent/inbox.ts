@@ -8,6 +8,7 @@ import { logActivity } from "@/lib/log";
 import { fetchNewMail } from "@/lib/mail";
 import { chat, type Provider } from "@/lib/ai/providers";
 import { notify } from "@/lib/notify";
+import { ensureDeal, onInbound } from "@/lib/sales";
 
 const CATEGORIES = [
   "website", "web app or software", "mobile app", "branding or design", "hosting or email", "domain", "VoIP",
@@ -77,14 +78,14 @@ export async function collectLeads() {
 
 /* ---------------- sorting and drafting ---------------- */
 
-function parseJson(text: string): Record<string, unknown> | null {
+export function parseJson(text: string): Record<string, unknown> | null {
   const cleaned = text.replace(/<think>[\s\S]*?<\/think>/g, "").replace(/```(?:json)?/g, "");
   const start = cleaned.indexOf("{"), end = cleaned.lastIndexOf("}");
   if (start < 0 || end <= start) return null;
   try { return JSON.parse(cleaned.slice(start, end + 1)); } catch { return null; }
 }
 
-async function agentModel() {
+export async function agentModel() {
   const s = await getSettings();
   const provider = (s.agent.provider || s.ai.defaultProvider) as Provider;
   return { provider, model: s.agent.model || s.ai.models[provider] };
@@ -144,6 +145,10 @@ export async function triage(item: QueueItem, extraInstruction?: string) {
     }).returning();
     clientId = c.id;
     await logActivity({ actorType: "AI", action: "create", entity: "client", entityId: c.id, summary: `Inbox agent added ${c.name} as a new lead` });
+  }
+  if (!spam && clientId && ["email", "website"].includes(item.source)) {
+    if (client) await onInbound(clientId, item.fromEmail, item.body ?? "");
+    if (!client || client.status === "lead") await ensureDeal(clientId, String(out.summary || item.subject || "New enquiry"), item.source);
   }
   const reSubject = String(out.reply_subject || (item.subject?.startsWith("Re:") ? item.subject : `Re: ${item.subject ?? ""}`));
   const [updated] = await db.update(t.queueItems).set({

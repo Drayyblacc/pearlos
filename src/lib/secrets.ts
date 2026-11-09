@@ -24,9 +24,11 @@ export const SECRET_FIELDS = {
   TWENTYI_API_KEY: { label: "20i general API key", group: "twentyi", hint: "20i reseller panel, Reseller API" },
   BRAVE_API_KEY: { label: "Brave Search API key", group: "web", hint: "api-dashboard.search.brave.com (free tier)" },
   TAVILY_API_KEY: { label: "Tavily API key", group: "web", hint: "tavily.com (free tier); used if no Brave key" },
+  FIRECRAWL_API_KEY: { label: "Firecrawl API key", group: "firecrawl", hint: "firecrawl.dev, Dashboard, API keys (fc-...)" },
+  FIRECRAWL_URL: { label: "Firecrawl address", group: "firecrawl", hint: "Leave empty for firecrawl.dev; set it only if you host Firecrawl yourself" },
 } as const;
 export type SecretName = keyof typeof SECRET_FIELDS;
-const PLAIN: SecretName[] = ["OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL"]; // not sensitive, may be shown in full
+const PLAIN: SecretName[] = ["OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL", "FIRECRAWL_URL"]; // not sensitive, may be shown in full
 
 let cache: { at: number; values: Partial<Record<SecretName, string>> } | null = null;
 

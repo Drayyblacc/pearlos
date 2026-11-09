@@ -8,6 +8,7 @@ import { PageHead, Status } from "@/components/ui";
 import { QueueEditor } from "@/components/QueueEditor";
 import { checkInboxNow, setStatus, taskFromItem } from "@/actions/queue";
 import { ago, dateTime } from "@/lib/format";
+import { Act } from "@/components/Act";
 
 const SRC = { email: Mail, website: Globe, invoice: Receipt, reminder: BellRing } as const;
 const TABS = [["waiting", "Waiting"], ["sent", "Sent"], ["dismissed", "Dismissed"], ["spam", "Spam"]] as const;
@@ -78,15 +79,15 @@ export default async function Queue({ searchParams }: { searchParams: Promise<{ 
                 <div className="row wrap" style={{ gap: 6 }}>
                   {sel.q.status !== "sent" && <form action={taskFromItem}><input type="hidden" name="id" value={sel.q.id} /><button className="btn sm"><ListPlus /> Task</button></form>}
                   {sel.q.status !== "sent" && (sel.q.spam
-                    ? <form action={setStatus}><input type="hidden" name="id" value={sel.q.id} /><input type="hidden" name="status" value="drafted" /><button name="spam" value="0" className="btn sm"><Undo2 /> Not spam</button></form>
-                    : <form action={setStatus}><input type="hidden" name="id" value={sel.q.id} /><input type="hidden" name="status" value="drafted" /><button name="spam" value="1" className="btn sm"><ShieldAlert /> Spam</button></form>)}
+                    ? <Act action={setStatus} fields={{ id: sel.q.id, status: "drafted", spam: "0" }} className="btn sm"><Undo2 /> Not spam</Act>
+                    : <Act action={setStatus} fields={{ id: sel.q.id, status: "drafted", spam: "1" }} className="btn sm"><ShieldAlert /> Spam</Act>)}
                   {sel.q.status === "dismissed"
-                    ? <form action={setStatus}><input type="hidden" name="id" value={sel.q.id} /><button name="status" value="drafted" className="btn sm"><Undo2 /> Restore</button></form>
-                    : sel.q.status !== "sent" && <form action={setStatus}><input type="hidden" name="id" value={sel.q.id} /><button name="status" value="dismissed" className="btn sm"><X /> Dismiss</button></form>}
+                    ? <Act action={setStatus} fields={{ id: sel.q.id, status: "drafted" }} className="btn sm"><Undo2 /> Restore</Act>
+                    : sel.q.status !== "sent" && <Act action={setStatus} fields={{ id: sel.q.id, status: "dismissed" }} className="btn sm"><X /> Dismiss</Act>}
                 </div>
               </div>
               {sel.q.summary && <div className="flash ok" style={{ marginTop: 12, marginBottom: 0 }}>{sel.q.summary}{sel.q.aiModel ? <span className="faint"> · sorted by {sel.q.aiModel}</span> : null}</div>}
-              {sel.q.error && <div className="flash" style={{ marginTop: 12, marginBottom: 0 }}>{sel.q.error} <form action={setStatus} style={{ display: "inline" }}><input type="hidden" name="id" value={sel.q.id} /><button name="status" value="new" className="btn sm" style={{ marginLeft: 8 }}>Try again</button></form></div>}
+              {sel.q.error && <div className="flash" style={{ marginTop: 12, marginBottom: 0 }}>{sel.q.error} <Act action={setStatus} fields={{ id: sel.q.id, status: "new" }} className="btn sm" style={{ marginLeft: 8 }}>Try again</Act></div>}
               <div className="divider" />
               <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", margin: 0, maxHeight: 320, overflowY: "auto", color: "var(--muted)" }}>{sel.q.body}</pre>
             </div>

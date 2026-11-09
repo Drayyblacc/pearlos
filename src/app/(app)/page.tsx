@@ -10,6 +10,7 @@ import { money, date, ago } from "@/lib/format";
 import { Gauge, Bars, Ring, FlowGraphic } from "@/components/Visuals";
 import { setDefaultProvider } from "@/actions/settings";
 import { providerConfigured } from "@/lib/ai/providers";
+import { Act } from "@/components/Act";
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
   const user = await requireUser();
@@ -77,11 +78,11 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <div className={`orb ${local ? "" : "thinking"}`} style={{ width: 70, height: 70 }} />
           </div>
           {owner ? (
-            <form action={setDefaultProvider} className="seg" style={{ marginTop: 14 }}>
-              <button name="provider" value="anthropic" className={s.ai.defaultProvider === "anthropic" ? "on" : ""}>Claude</button>
-              <button name="provider" value="openrouter" className={s.ai.defaultProvider === "openrouter" ? "on" : ""}>OpenRouter</button>
-              <button name="provider" value="ollama" className={local ? "on" : ""}>Local</button>
-            </form>
+            <div className="seg" style={{ marginTop: 14 }}>
+              <Act action={setDefaultProvider} fields={{ provider: "anthropic" }} className={s.ai.defaultProvider === "anthropic" ? "on" : ""}>Claude</Act>
+              <Act action={setDefaultProvider} fields={{ provider: "openrouter" }} className={s.ai.defaultProvider === "openrouter" ? "on" : ""}>OpenRouter</Act>
+              <Act action={setDefaultProvider} fields={{ provider: "ollama" }} className={local ? "on" : ""}>Local</Act>
+            </div>
           ) : <div className="stat-label" style={{ marginTop: 14 }}>Set by the owner</div>}
         </div>
       </div>

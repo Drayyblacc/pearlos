@@ -2,6 +2,7 @@ import { Plus, Trash2, ArrowRight, ArrowLeft, Lock } from "lucide-react";
 import { createTask, setTaskStatus, deleteTask } from "@/actions/crm";
 import { Status } from "./ui";
 import { date } from "@/lib/format";
+import { Act } from "@/components/Act";
 
 type Person = { id: string; name: string };
 type P = { id: string; name: string };
@@ -46,8 +47,8 @@ export function TaskCard({ task }: { task: { id: string; title: string; status: 
       <div className="row between">
         <span className="faint" style={{ fontSize: 12 }}>{task.assignee ?? "Unassigned"}</span>
         <div className="row" style={{ gap: 4 }}>
-          {PREV[task.status] && <form action={setTaskStatus}><input type="hidden" name="id" value={task.id} /><button name="status" value={PREV[task.status]} className="icon-btn" title="Move back"><ArrowLeft /></button></form>}
-          {NEXT[task.status] && <form action={setTaskStatus}><input type="hidden" name="id" value={task.id} /><button name="status" value={NEXT[task.status]} className="icon-btn" title="Move forward"><ArrowRight /></button></form>}
+          {PREV[task.status] && <Act action={setTaskStatus} fields={{ id: task.id, status: PREV[task.status] }} className="icon-btn" title="Move back"><ArrowLeft /></Act>}
+          {NEXT[task.status] && <Act action={setTaskStatus} fields={{ id: task.id, status: NEXT[task.status] }} className="icon-btn" title="Move forward"><ArrowRight /></Act>}
           <form action={deleteTask}><input type="hidden" name="id" value={task.id} /><button className="icon-btn" title="Delete"><Trash2 /></button></form>
         </div>
       </div>

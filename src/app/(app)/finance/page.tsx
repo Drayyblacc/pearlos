@@ -11,6 +11,7 @@ import { date, money } from "@/lib/format";
 import { addExpense, deleteExpense, savePlan, togglePlan } from "@/actions/finance";
 import { clientOptions } from "@/lib/queries";
 import { Repeat, Pause, PlayCircle } from "lucide-react";
+import { Act } from "@/components/Act";
 
 export default async function Finance({ searchParams }: { searchParams: Promise<{ kind?: string }> }) {
   const { kind = "invoice" } = await searchParams;
@@ -88,9 +89,9 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
               <td><b>{client}</b><div className="faint" style={{ fontSize: 12 }}>{p.description}</div></td>
               <td className="num">{money(p.amount * p.quantity, p.currency)} <span className="faint">/{p.interval === "yearly" ? "year" : "month"}</span></td>
               <td className="muted">next {date(p.nextDate)}</td>
-              <td style={{ width: 90 }}><form action={togglePlan} className="row" style={{ gap: 4 }}><input type="hidden" name="id" value={p.id} />
-                <button className="icon-btn" title={p.active ? "Pause" : "Resume"}>{p.active ? <Pause /> : <PlayCircle />}</button>
-                <button name="delete" value="1" className="icon-btn" title="Delete plan"><Trash2 /></button></form></td>
+              <td style={{ width: 90 }}><div className="row" style={{ gap: 4 }}>
+                <Act action={togglePlan} fields={{ id: p.id }} className="icon-btn" title={p.active ? "Pause" : "Resume"}>{p.active ? <Pause /> : <PlayCircle />}</Act>
+                <Act action={togglePlan} fields={{ id: p.id, delete: "1" }} className="icon-btn" title="Delete plan"><Trash2 /></Act></div></td>
             </tr>
           ))}
         </tbody></table>

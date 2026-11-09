@@ -294,3 +294,82 @@ export const routines = pgTable("routines", {
 });
 export type QueueItem = typeof queueItems.$inferSelect;
 export type Plan = typeof plans.$inferSelect;
+
+/** Sales opportunities. A deal moves lead, contacted, quoted, negotiating, then won or lost. */
+export const deals = pgTable("deals", {
+  id: id(),
+  clientId: text("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  value: doublePrecision("value"),
+  currency: text("currency").default("GBP").notNull(),
+  stage: text("stage").default("lead").notNull(),
+  source: text("source"), // email, website, prospecting, manual
+  ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
+  followUpDays: integer("follow_up_days").default(3).notNull(),
+  followUps: integer("follow_ups").default(0).notNull(),
+  lastContactAt: timestamp("last_contact_at", { withTimezone: true }),
+  nextFollowUpAt: timestamp("next_follow_up_at", { withTimezone: true }),
+  lostReason: text("lost_reason"),
+  notes: text("notes"),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/** Businesses found by the prospecting agent. Anyone marked not interested is never contacted again. */
+export const prospects = pgTable("prospects", {
+  id: id(),
+  name: text("name").notNull(),
+  website: text("website"),
+  domain: text("domain").unique(),
+  email: text("email"),
+  phone: text("phone"),
+  location: text("location"),
+  sector: text("sector"),
+  query: text("query"),
+  score: integer("score"),
+  reason: text("reason"),
+  checks: jsonb("checks"),
+  outreachSubject: text("outreach_subject"),
+  outreachBody: text("outreach_body"),
+  callScript: text("call_script"),
+  status: text("status").default("new").notNull(), // new, queued, contacted, called, not_interested, converted
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  notes: text("notes"),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/** Websites watched for downtime and certificate expiry. */
+export const monitors = pgTable("monitors", {
+  id: id(),
+  name: text("name").notNull(),
+  url: text("url").notNull(),
+  clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
+  enabled: boolean("enabled").default(true).notNull(),
+  isPublic: boolean("is_public").default(false).notNull(),
+  status: text("status").default("unknown").notNull(), // up, down, unknown
+  lastCode: integer("last_code"),
+  lastMs: integer("last_ms"),
+  lastError: text("last_error"),
+  lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
+  downSince: timestamp("down_since", { withTimezone: true }),
+  sslExpiresAt: timestamp("ssl_expires_at", { withTimezone: true }),
+  createdAt: created(),
+});
+
+export const monitorChecks = pgTable(
+  "monitor_checks",
+  {
+    id: id(),
+    monitorId: text("monitor_id").notNull().references(() => monitors.id, { onDelete: "cascade" }),
+    at: timestamp("at", { withTimezone: true }).defaultNow().notNull(),
+    ok: boolean("ok").notNull(),
+    code: integer("code"),
+    ms: integer("ms"),
+  },
+  (t) => [index("checks_monitor_at_idx").on(t.monitorId, t.at)],
+);
+export type Deal = typeof deals.$inferSelect;
+export type Prospect = typeof prospects.$inferSelect;
+export type Monitor = typeof monitors.$inferSelect;

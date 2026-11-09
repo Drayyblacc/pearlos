@@ -27,7 +27,8 @@ export default async function SettingsPage() {
     { id: "whatsapp", title: "WhatsApp alerts (Twilio)", note: "Twilio sends the WhatsApp messages. In testing, join the Twilio sandbox from your phone first.", fields: [f("TWILIO_ACCOUNT_SID", false), f("TWILIO_AUTH_TOKEN"), f("TWILIO_WHATSAPP_FROM", false), f("WHATSAPP_TO", false)] },
     { id: "stripe", title: "Stripe payments", note: "Card payment links on invoices; payments are recorded automatically. Use an sk_test key first to try it safely.", fields: [f("STRIPE_SECRET_KEY")] },
     { id: "leads", title: "Website leads (Supabase)", note: "Reads enquiries from your website form's leads table so the inbox agent can answer them.", fields: [f("SUPABASE_URL", false), f("SUPABASE_SERVICE_KEY")] },
-    { id: "web", title: "Web search", note: "Lets the assistant search the web and read pages. Either key works; Brave is used if both are set.", fields: [f("BRAVE_API_KEY"), f("TAVILY_API_KEY")] },
+    { id: "web", title: "Web search", note: "Lets the assistant search the web and read pages. Any one key works: Brave first, then Tavily, then Firecrawl.", fields: [f("BRAVE_API_KEY"), f("TAVILY_API_KEY")] },
+    { id: "firecrawl", title: "Firecrawl", note: "Reads websites that block simple readers or need JavaScript, lists every page on a site, and can search the web. Used when a normal read fails or comes back thin, so credits are only spent when needed.", fields: [f("FIRECRAWL_API_KEY"), f("FIRECRAWL_URL", false)] },
     { id: "twentyi", title: "20i hosting", note: "Reads your hosting packages and domains for the Hosting page and renewal alerts. Read only.", fields: [f("TWENTYI_API_KEY")] },
     { id: "google", title: "Gmail and Google Calendar", note: `Optional. In Google Cloud create an OAuth client of type Web application with redirect address ${appUrl}/api/google/callback`, fields: [f("GOOGLE_CLIENT_ID", false), f("GOOGLE_CLIENT_SECRET")] },
   ];

@@ -8,6 +8,7 @@ import { date, money } from "@/lib/format";
 import { setInvoiceStatus, recordPayment, deleteInvoice, convertQuote, queueInvoiceEmail } from "@/actions/finance";
 import { PaymentLinkButton } from "@/components/BillingBits";
 import { Send } from "lucide-react";
+import { Act } from "@/components/Act";
 
 export default async function InvoicePage({ params }: { params: Promise<{ id: string }> }) {
   const user = await requireUser("finance");
@@ -46,21 +47,19 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
         <div className="stack">
           <div className="card">
             <div className="card-head"><span className="h2">Status</span></div>
-            <form action={setInvoiceStatus} className="row wrap" style={{ gap: 6 }}>
-              <input type="hidden" name="id" value={i.id} />
-              {["draft", "sent", "part_paid", "paid", "void"].map((st) => <button key={st} name="status" value={st} className={`btn sm ${i.status === st ? "primary" : ""}`}>{st.replace("_", " ")}</button>)}
-            </form>
+            <div className="row wrap" style={{ gap: 6 }}>
+              {["draft", "sent", "part_paid", "paid", "void"].map((st) => <Act key={st} action={setInvoiceStatus} fields={{ id: i.id, status: st }} className={`btn sm ${i.status === st ? "primary" : ""}`}>{st.replace("_", " ")}</Act>)}
+            </div>
           </div>
           {i.kind === "invoice" && inv.balance > 0 && (
             <div className="card">
               <div className="card-head"><span className="h2">Get paid</span></div>
               <div className="stack" style={{ gap: 10 }}>
                 <PaymentLinkButton id={i.id} url={i.stripeLinkUrl} />
-                <form action={queueInvoiceEmail} className="row wrap" style={{ gap: 6 }}>
-                  <input type="hidden" name="id" value={i.id} />
-                  <button name="kind" value="invoice" className="btn sm" disabled={!inv.client?.email}><Send /> Draft invoice email</button>
-                  <button name="kind" value="reminder" className="btn sm" disabled={!inv.client?.email}><Send /> Draft reminder</button>
-                </form>
+                <div className="row wrap" style={{ gap: 6 }}>
+                  <Act action={queueInvoiceEmail} fields={{ id: i.id, kind: "invoice" }} className="btn sm" disabled={!inv.client?.email}><Send /> Draft invoice email</Act>
+                  <Act action={queueInvoiceEmail} fields={{ id: i.id, kind: "reminder" }} className="btn sm" disabled={!inv.client?.email}><Send /> Draft reminder</Act>
+                </div>
                 <span className="faint" style={{ fontSize: 12 }}>{inv.client?.email ? "Drafts go to Approvals; nothing is sent until you approve." : "Add an email address to the client to email this invoice."}</span>
               </div>
             </div>

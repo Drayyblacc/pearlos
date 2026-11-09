@@ -9,6 +9,7 @@ import { sendMail } from "@/lib/mail";
 import { triage } from "@/lib/agent/inbox";
 import { runRoutine } from "@/lib/routines";
 import { str } from "@/lib/format";
+import { blocked, ensureDeal, onOutbound } from "@/lib/sales";
 
 export type QState = { ok?: string; error?: string } | undefined;
 
@@ -34,6 +35,7 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
   const [acc] = accountId ? await db.select().from(t.mailAccounts).where(eq(t.mailAccounts.id, accountId)) : [];
   if (!acc) return { error: "No mailbox to send from. Choose one, or set a default in Settings, Inbox agent." };
   if (acc.userId !== user.id && user.role !== "OWNER") return { error: "Only the mailbox owner or the business owner can send from this mailbox." };
+  if (await blocked(d.draftTo)) return { error: "This address asked not to be contacted. It is on the do not contact list." };
   await db.update(t.queueItems).set(d).where(eq(t.queueItems.id, item.id));
   try {
     await sendMail(acc, { to: d.draftTo, cc: d.draftCc ?? undefined, subject: d.draftSubject ?? "", text: d.draftBody, inReplyTo: item.inReplyTo ?? undefined, references: item.references ?? undefined });
@@ -42,7 +44,24 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
     return { error: `Send failed: ${(e as Error).message}` };
   }
   await db.update(t.queueItems).set({ status: "sent", handledBy: user.id, handledAt: new Date(), error: null, mailAccountId: acc.id }).where(eq(t.queueItems.id, item.id));
-  if (item.clientId) await db.update(t.clients).set({ updatedAt: new Date() }).where(eq(t.clients.id, item.clientId));
+  let clientId = item.clientId;
+  if (item.source === "prospect" && item.externalId?.startsWith("prospect:")) {
+    const pid = item.externalId.slice(9);
+    const [p] = await db.select().from(t.prospects).where(eq(t.prospects.id, pid));
+    if (p) {
+      if (!clientId) {
+        const [c] = await db.insert(t.clients).values({ name: p.name, company: p.name, email: d.draftTo.toLowerCase(), phone: p.phone, status: "lead", notes: `Found by prospecting: ${p.reason ?? ""}`.slice(0, 500), ownerId: user.id }).returning();
+        clientId = c.id;
+      }
+      await ensureDeal(clientId, `Outreach: ${p.name}`, "prospecting");
+      await db.update(t.prospects).set({ status: "contacted", clientId }).where(eq(t.prospects.id, p.id));
+      await db.update(t.queueItems).set({ clientId }).where(eq(t.queueItems.id, item.id));
+    }
+  }
+  if (clientId) {
+    await db.update(t.clients).set({ updatedAt: new Date() }).where(eq(t.clients.id, clientId));
+    if (["email", "website", "followup", "prospect"].includes(item.source)) await onOutbound(clientId);
+  }
   await logActivity({ userId: user.id, action: "create", entity: "email", entityId: item.id,
     summary: `${user.name} approved and sent a reply to ${d.draftTo}: "${d.draftSubject}"`, meta: { from: acc.email, to: d.draftTo, subject: d.draftSubject, body: d.draftBody } });
   revalidatePath("/queue");

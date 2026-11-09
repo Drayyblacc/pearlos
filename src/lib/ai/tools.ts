@@ -7,7 +7,7 @@ import { visibleTasks } from "@/lib/visibility";
 import { logActivity } from "@/lib/log";
 import { financeSummary } from "@/lib/finance";
 import { listMessages, mailAccountFor, myMailAccounts, readMessage } from "@/lib/mail";
-import { readPage, webSearch } from "@/lib/web";
+import { readPage, mapSite, webSearch } from "@/lib/web";
 import type { ToolDef } from "./providers";
 
 type Ctx = { user: User; scope: "PERSONAL" | "BUSINESS" };
@@ -153,9 +153,19 @@ const TOOLS: Tool[] = [
   },
   {
     name: "read_webpage", module: "ai",
-    description: "Read the text of a public web page by its address, for example a prospect's website or an article found with web_search.",
-    parameters: { type: "object", properties: { url: { type: "string" } }, required: ["url"] },
-    run: async ({ url }) => readPage(String(url)),
+    description: "Read the text of a public web page by its address, for example a prospect's website or an article found with web_search. If a page comes back empty or blocked, try again with render true (uses Firecrawl if connected).",
+    parameters: { type: "object", properties: { url: { type: "string" }, render: { type: "boolean", description: "Force a full browser render through Firecrawl" } }, required: ["url"] },
+    run: async ({ url, render }) => readPage(String(url), 15000, render ? "firecrawl" : "auto"),
+  },
+  {
+    name: "map_website", module: "ai",
+    description: "List the pages of a website (from its sitemap and links), optionally filtered by a word such as pricing, contact or blog. Use before read_webpage when you need a specific page on a site. Needs Firecrawl.",
+    parameters: { type: "object", properties: { url: { type: "string" }, search: { type: "string" } }, required: ["url"] },
+    run: async ({ url, search }, { user }) => {
+      const r = await mapSite(String(url), search ? String(search) : undefined, 100);
+      await logActivity({ userId: user.id, actorType: "AI", action: "map", entity: "web", summary: `AI listed pages on ${String(url).slice(0, 80)}` });
+      return r;
+    },
   },
   {
     name: "list_approvals", module: "queue",
@@ -163,6 +173,39 @@ const TOOLS: Tool[] = [
     parameters: { type: "object", properties: {} },
     run: async () => db.select({ id: t.queueItems.id, from: t.queueItems.fromName, email: t.queueItems.fromEmail, subject: t.queueItems.subject, summary: t.queueItems.summary, urgency: t.queueItems.urgency, category: t.queueItems.category, received: t.queueItems.receivedAt })
       .from(t.queueItems).where(and(eq(t.queueItems.spam, false), sql`${t.queueItems.status} in ('new','drafted')`)).orderBy(desc(t.queueItems.receivedAt)).limit(30),
+  },
+  {
+    name: "list_deals", module: "sales",
+    description: "List open sales deals with client, stage, value and when the next follow-up is due.",
+    parameters: { type: "object", properties: { stage: { type: "string", enum: ["lead", "contacted", "quoted", "negotiating", "won", "lost"] } } },
+    run: async ({ stage }) => db.select({ id: t.deals.id, client: t.clients.name, title: t.deals.title, stage: t.deals.stage, value: t.deals.value, nextFollowUp: t.deals.nextFollowUpAt, followUps: t.deals.followUps, lastContact: t.deals.lastContactAt })
+      .from(t.deals).innerJoin(t.clients, eq(t.clients.id, t.deals.clientId))
+      .where(stage ? eq(t.deals.stage, String(stage)) : sql`${t.deals.stage} in ('lead','contacted','quoted','negotiating')`).orderBy(desc(t.deals.updatedAt)).limit(50),
+  },
+  {
+    name: "move_deal", module: "sales",
+    description: "Move a deal to another stage (lead, contacted, quoted, negotiating, won, lost).",
+    parameters: { type: "object", properties: { dealId: { type: "string" }, stage: { type: "string", enum: ["lead", "contacted", "quoted", "negotiating", "won", "lost"] }, reason: { type: "string" } }, required: ["dealId", "stage"] },
+    run: async ({ dealId, stage, reason }, { user }) => {
+      const closing = stage === "won" || stage === "lost";
+      const [d] = await db.update(t.deals).set({ stage: String(stage), ...(closing ? { closedAt: new Date(), nextFollowUpAt: null, lostReason: stage === "lost" ? s(reason) ?? null : null } : {}) }).where(eq(t.deals.id, String(dealId))).returning();
+      if (!d) return { error: "Deal not found" };
+      await logActivity({ userId: user.id, actorType: "AI", action: "update", entity: "deal", entityId: d.id, summary: `AI moved ${d.title} to ${stage} for ${user.name}` });
+      return d;
+    },
+  },
+  {
+    name: "list_prospects", module: "sales",
+    description: "List prospects found by the prospecting agent, best scores first, with the reason to contact them.",
+    parameters: { type: "object", properties: { status: { type: "string", enum: ["new", "queued", "contacted", "called", "converted", "not_interested"] } } },
+    run: async ({ status }) => db.select({ name: t.prospects.name, website: t.prospects.website, score: t.prospects.score, reason: t.prospects.reason, phone: t.prospects.phone, email: t.prospects.email, status: t.prospects.status })
+      .from(t.prospects).where(eq(t.prospects.status, s(status) ?? "new")).orderBy(desc(t.prospects.score)).limit(30),
+  },
+  {
+    name: "website_status", module: "monitors",
+    description: "Status of monitored websites: up or down, response time, SSL expiry.",
+    parameters: { type: "object", properties: {} },
+    run: async () => db.select({ name: t.monitors.name, url: t.monitors.url, status: t.monitors.status, ms: t.monitors.lastMs, error: t.monitors.lastError, downSince: t.monitors.downSince, sslExpires: t.monitors.sslExpiresAt }).from(t.monitors).where(eq(t.monitors.enabled, true)),
   },
   {
     name: "remember", module: "ai",

@@ -8,6 +8,7 @@ import { PageHead, Status } from "@/components/ui";
 import { ResetPasswordForm, MODS } from "@/components/TeamForms";
 import { updateMember, setActive, signOutEverywhere, deleteMember } from "@/actions/team";
 import { ago, dateTime } from "@/lib/format";
+import { Act } from "@/components/Act";
 
 export default async function Member({ params }: { params: Promise<{ id: string }> }) {
   const actor = await requireUser("team");
@@ -47,7 +48,7 @@ export default async function Member({ params }: { params: Promise<{ id: string 
           <div className="card">
             <div className="card-head"><span className="h2">Security</span><span className="faint">last seen {ago(u.lastSeenAt)}</span></div>
             <div className="row wrap" style={{ marginBottom: 12 }}>
-              <form action={setActive}><input type="hidden" name="id" value={u.id} /><button name="active" value={u.active ? "0" : "1"} className={`btn ${u.active ? "danger" : ""}`}>{u.active ? "Suspend account" : "Reactivate"}</button></form>
+              <Act action={setActive} fields={{ id: u.id, active: u.active ? "0" : "1" }} className={`btn ${u.active ? "danger" : ""}`}>{u.active ? "Suspend account" : "Reactivate"}</Act>
               <form action={signOutEverywhere}><input type="hidden" name="id" value={u.id} /><button className="btn">Sign out all devices</button></form>
               {actor.role === "OWNER" && <form action={deleteMember}><input type="hidden" name="id" value={u.id} /><button className="btn danger">Delete account</button></form>}
             </div>

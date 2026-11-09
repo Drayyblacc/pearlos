@@ -8,6 +8,8 @@ export const MODULES = {
   queue: "Approvals (inbox agent)",
   routines: "Routines",
   hosting: "Hosting and domains (20i)",
+  sales: "Sales pipeline and prospects",
+  monitors: "Website monitoring",
   memory: "Memory",
   inbox: "Inbox",
   calendar: "Calendar",
