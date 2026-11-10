@@ -138,3 +138,13 @@ Set `APP_NAME` and `NEXT_PUBLIC_APP_NAME` in `.env` and rebuild.
 - In a chat other people can read, the assistant cannot use one person's mailbox or search their other chats, and only uses the areas everyone in the chat may open.
 - Never set `PEARL_ALLOW_PRIVATE_FETCH` or `PEARL_SEARCH_BASE` on a server. They exist for automated tests only.
 - Known limits: no two step sign in yet; anyone with the Approvals area can read every message the inbox agent collected, from every watched mailbox.
+
+## Security notes
+
+- `SESSION_SECRET` must be at least 32 random characters or the app refuses to start. It signs sign ins and encrypts saved API keys, mailbox passwords and Google tokens. Keep a copy: without it those must be entered again.
+- Run it behind HTTPS (the included Caddy setup does this). Never set `PEARL_ALLOW_PRIVATE_FETCH` or `PEARL_SEARCH_BASE` on a server; they exist only for automated tests and switch off network protections.
+- Sign in locks an email after 8 wrong passwords in 15 minutes and an address after 30. Changing your password needs the current one and signs out your other devices.
+- Anything a person or the assistant can point the server at (web pages, monitored sites, mail servers) must be on the public internet; addresses inside the server's own network are refused, including after redirects.
+- Email is shown in a locked frame with scripts, forms and remote images off. Attachments are always downloads.
+- In a chat more than one person can read, the assistant cannot use mail, past chat search, or any area one of those people has no access to.
+- Text from web pages, emails and tools is treated as information, not instructions. This lowers the risk of a page or email steering the assistant but cannot remove it, which is why nothing is ever sent without approval.
