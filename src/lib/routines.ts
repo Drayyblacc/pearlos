@@ -15,6 +15,7 @@ import { runProspecting } from "./prospecting";
 import { runCertificates, runUptime } from "./monitoring";
 import { runSiteHealth } from "./sitehealth";
 import { runHostingWatch } from "./hostingwatch";
+import { clearInterrupted, scanSites } from "./maintenance";
 
 type Def = { key: string; name: string; description: string; everyMinutes?: number; atTime?: string; weekday?: number; run: () => Promise<string> };
 
@@ -79,6 +80,11 @@ export const ROUTINES: Def[] = [
     key: "hosting_watch", name: "20i malware and server logs", everyMinutes: 360,
     description: "Asks 20i for each site's malware scan result and reads its server log for login attacks and probing. Malware is sent as an alert; attack traffic is recorded on the site's monitoring page.",
     run: runHostingWatch,
+  },
+  {
+    key: "site_maintenance", name: "Site maintenance check (20i)", atTime: "05:30",
+    description: "Reads every hosting package: WordPress, plugin and theme versions, core files, PHP and Force HTTPS. Proposes the changes worth making. Nothing is changed until you approve it on the Maintenance page.",
+    run: scanSites,
   },
   {
     key: "certificates", name: "SSL certificates", atTime: "06:00",
@@ -195,6 +201,7 @@ let started = false;
 export function startScheduler() {
   if (started || process.env.PEARL_DISABLE_ROUTINES === "1") return;
   started = true;
+  void clearInterrupted().catch(() => {});
   const tick = async () => {
     try {
       await ensureRoutines();

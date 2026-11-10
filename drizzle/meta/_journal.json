@@ -64,6 +64,13 @@
       "when": 1794271993270,
       "tag": "0008_clean_logan",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1794277759867,
+      "tag": "0009_faithful_imperial_guard",
+      "breakpoints": true
     }
   ]
 }

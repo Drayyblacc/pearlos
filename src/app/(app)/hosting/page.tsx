@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { Wrench } from "lucide-react";
+import { waitingCount } from "@/lib/maintenance";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getSecret } from "@/lib/secrets";
@@ -17,7 +19,7 @@ export default async function HostingPage() {
   }
   let hosting: Hosting[] = [], domains: Domain[] = [], failed = "";
   try { [hosting, domains] = await Promise.all([listHosting(), listDomains()]); } catch (e) { failed = (e as Error).message; }
-  const [account, monitors] = await Promise.all([accountParts(), db.select().from(t.monitors)]);
+  const [account, monitors, waitingN] = await Promise.all([accountParts(), db.select().from(t.monitors), waitingCount()]);
   domains.sort((a, b) => (a.expiry?.getTime() ?? Infinity) - (b.expiry?.getTime() ?? Infinity));
   hosting.sort((a, b) => a.name.localeCompare(b.name));
   const days = (d: Date | null) => (d ? Math.ceil((d.getTime() - Date.now()) / 864e5) : null);
@@ -36,7 +38,9 @@ export default async function HostingPage() {
   const watched = hosting.filter((h) => monitorOf(h)).length;
   return (
     <>
-      <PageHead eyebrow="20i reseller" title="Hosting and domains" sub={`${hosting.length} hosting packages, ${domains.length} domains. Click any of them for everything 20i knows about it. Read only: changes are made in the 20i panel.`} />
+      <PageHead eyebrow="20i reseller" title="Hosting and domains" sub={`${hosting.length} hosting packages, ${domains.length} domains. Click any of them for everything 20i knows about it. Changes are only made from Maintenance, after you approve them.`}>
+        <Link href="/hosting/maintenance" className="btn primary"><Wrench /> Maintenance{waitingN ? ` · ${waitingN} waiting` : ""}</Link>
+      </PageHead>
       {failed && <div className="flash">Could not reach 20i: {failed}</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <div className="card"><div className="stat-label">Hosting packages</div><div className="stat">{hosting.length}</div><div className="faint" style={{ fontSize: 12 }}>{off ? `${off} disabled` : "all active"}</div></div>

@@ -8,6 +8,7 @@ import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
 import { getSettings } from "@/lib/settings";
 import { Sidebar, type NavItem } from "@/components/Sidebar";
 import { queueVisibleTo } from "@/lib/mail";
+import { waitingCount } from "@/lib/maintenance";
 
 export const dynamic = "force-dynamic";
 
@@ -17,6 +18,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const can = (m: Parameters<typeof canOpen>[1]) => canOpen(user, m);
 
   const [waiting] = can("queue") ? await db.select({ n: sql<number>`count(*)::int` }).from(t.queueItems).where(and(sql`spam = false and status in ('new','drafted')`, await queueVisibleTo(user))) : [{ n: 0 }];
+  const maint = can("hosting") ? await waitingCount() : 0; // site changes waiting for approval
   const work: NavItem[] = [
     { key: "dashboard", href: "/", label: "Dashboard" },
     ...(can("queue") ? [{ key: "queue", href: "/queue", label: "Approvals", badge: waiting.n ? String(waiting.n) : undefined } as NavItem] : []),
@@ -30,7 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can("clients") ? [{ key: "clients", href: "/clients", label: "Clients" } as NavItem] : []),
     ...(can("projects") ? [{ key: "projects", href: "/projects", label: "Projects" } as NavItem, { key: "tasks", href: "/tasks", label: "My tasks" } as NavItem] : []),
     ...(can("finance") ? [{ key: "finance", href: "/finance", label: "Finance" } as NavItem] : []),
-    ...(can("hosting") ? [{ key: "hosting", href: "/hosting", label: "Hosting" } as NavItem] : []),
+    ...(can("hosting") ? [{ key: "hosting", href: "/hosting", label: "Hosting", badge: maint ? String(maint) : undefined } as NavItem] : []),
     ...(can("monitors") ? [{ key: "monitors", href: "/monitors", label: "Monitoring" } as NavItem] : []),
   ];
   const admin: NavItem[] = [

@@ -3,6 +3,7 @@ import { db, t } from "@/db";
 import { getSecret } from "./secrets";
 import { analyseLog, listHosting, malwareOf, read } from "./twentyi";
 import { closeIncident, openIncident } from "./monitoring";
+import { propose } from "./maintenance";
 
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
 
@@ -38,6 +39,8 @@ export async function runHostingWatch() {
         if (bad.length) {
           attacked++;
           await openIncident(m, { key: "attack", kind: "attack", severity: "warning", title: `Attack traffic in the server log from ${bad.length} address${bad.length === 1 ? "" : "es"}`, detail: `${bad.slice(0, 6).map((s) => `${s.ip}: ${s.why}`).join("; ")}. The site is still answering. Block them in 20i (Manage Hosting, Block Visitors) if it continues. Details: Hosting, ${h.name}, Logs.` });
+          // the worst offenders are put forward to be blocked; nothing is blocked until it is approved
+          for (const s of bad.slice(0, 3)) await propose({ packageId: h.id, site: h.name, kind: "block_ip", key: s.ip, risk: "low", title: `Block ${s.ip}`, detail: `Seen in the server log: ${s.why}. Identifies as "${s.agent}". Blocking stops this address reaching the site and is undone with one click.`, params: { ip: s.ip } });
         } else if (r.lines > 0) await closeIncident(m.id, "attack");
       }
     }));

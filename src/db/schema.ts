@@ -17,6 +17,11 @@ export const users = pgTable("users", {
   name: text("name").notNull(),
   email: text("email").notNull().unique(),
   passwordHash: text("password_hash").notNull(),
+  // two step sign in: the authenticator secret (encrypted), one time backup codes (hashed), and the last code step used
+  totpSecret: text("totp_secret"),
+  totpEnabled: boolean("totp_enabled").default(false).notNull(),
+  totpBackup: text("totp_backup").array().default([]).notNull(),
+  totpLastStep: integer("totp_last_step").default(0).notNull(),
   role: roleEnum("role").default("MEMBER").notNull(),
   // modules this user may open: clients, projects, finance, ai, inbox, calendar
   modules: text("modules").array().default(["clients", "projects", "ai"]).notNull(),
@@ -419,3 +424,49 @@ export const monitorChecks = pgTable(
 export type Deal = typeof deals.$inferSelect;
 export type Prospect = typeof prospects.$inferSelect;
 export type Monitor = typeof monitors.$inferSelect;
+
+/**
+ * A change to a hosted site that waits for a person to approve it. Nothing here runs by itself:
+ * proposed, then approved, then a backup is taken, then the change is made, then the site is checked.
+ */
+export const siteChanges = pgTable(
+  "site_changes",
+  {
+    id: id(),
+    packageId: text("package_id").notNull(),
+    site: text("site").notNull(),
+    kind: text("kind").notNull(), // wp_core_update, wp_core_repair, force_https, php_version, block_ip, unblock_ip, plugin_off, plugin_remove, theme_remove, restore_staging
+    title: text("title").notNull(),
+    detail: text("detail"),
+    params: jsonb("params").$type<Record<string, unknown>>().default({}).notNull(),
+    risk: text("risk").default("low").notNull(), // low, medium, high
+    needsBackup: boolean("needs_backup").default(true).notNull(),
+    status: text("status").default("proposed").notNull(), // proposed, queued, backing_up, applying, checking, done, failed, blocked, dismissed
+    backupMethod: text("backup_method"),
+    log: jsonb("log").$type<{ at: string; text: string }[]>().default([]).notNull(),
+    result: text("result"),
+    proposedBy: text("proposed_by").default("system").notNull(), // system, or the name of the person who asked
+    approvedById: text("approved_by_id").references(() => users.id, { onDelete: "set null" }),
+    createdAt: created(),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [index("site_changes_status_idx").on(t.status), index("site_changes_package_idx").on(t.packageId)],
+);
+
+/** What was found the last time each hosting package was looked at: versions, updates due, core file check. */
+export const siteSnapshots = pgTable("site_snapshots", {
+  packageId: text("package_id").primaryKey(),
+  name: text("name").notNull(),
+  type: text("type"),
+  data: jsonb("data").$type<SiteSnapshot>().notNull(),
+  checkedAt: timestamp("checked_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export type SiteItem = { name: string; title: string; status: string; version: string; to: string };
+export type SiteSnapshot = {
+  platform: string; url: string | null; php: string | null; forceSsl: boolean | null; hasCert: boolean;
+  wp: { current: string; latest: string | null; updateType: string | null } | null;
+  plugins: SiteItem[]; themes: SiteItem[]; coreChanged: string[]; coreExtra: string[];
+  error?: string;
+};
+export type SiteChange = typeof siteChanges.$inferSelect;

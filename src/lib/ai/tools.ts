@@ -252,6 +252,23 @@ const TOOLS: Tool[] = [
     },
   },
   {
+    name: "site_maintenance", module: "hosting",
+    description: "Site maintenance on 20i hosting: changes waiting for the owner's approval, changes running, recent results, and updates due on each WordPress site (core, plugins, themes, PHP). You cannot approve or run a change: tell the user to approve it on the Hosting, Maintenance page.",
+    parameters: { type: "object", properties: { site: { type: "string", description: "part of a site name, to narrow the answer" } } },
+    run: async ({ site }) => {
+      const q = site ? String(site).toLowerCase() : "";
+      const changes = (await db.select().from(t.siteChanges).orderBy(desc(t.siteChanges.createdAt)).limit(120)).filter((c) => !q || c.site.toLowerCase().includes(q));
+      const snaps = (await db.select().from(t.siteSnapshots)).filter((s) => !q || s.name.toLowerCase().includes(q));
+      const brief = (c: (typeof changes)[number]) => ({ site: c.site, change: c.title, risk: c.risk, status: c.status, result: c.result, backup: c.backupMethod });
+      return {
+        waitingForApproval: changes.filter((c) => c.status === "proposed").map(brief), heldBackNoBackup: changes.filter((c) => c.status === "blocked").map(brief),
+        running: changes.filter((c) => ["queued", "backing_up", "applying", "checking"].includes(c.status)).map(brief), recent: changes.filter((c) => ["done", "failed"].includes(c.status)).slice(0, 15).map(brief),
+        updatesDue: snaps.filter((s) => s.data.wp).map((s) => ({ site: s.name, wordpress: s.data.wp!.latest ? `${s.data.wp!.current} to ${s.data.wp!.latest}` : `${s.data.wp!.current} (current)`, plugins: s.data.plugins.filter((p) => p.to).map((p) => `${p.title} ${p.version} to ${p.to}`), themes: s.data.themes.filter((p) => p.to).map((p) => p.title), php: s.data.php, coreFilesDiffer: s.data.coreChanged.length + s.data.coreExtra.length })).filter((s) => q || s.plugins.length || s.themes.length || s.wordpress.includes(" to ") || s.coreFilesDiffer).slice(0, 40),
+        note: "Plugin and theme updates cannot be done through 20i; they are done inside WordPress.",
+      };
+    },
+  },
+  {
     name: "remember", module: "ai",
     description: "Save a durable fact to memory when the user asks you to remember something.",
     parameters: { type: "object", properties: { content: { type: "string" }, tags: { type: "array", items: { type: "string" } } }, required: ["content"] },

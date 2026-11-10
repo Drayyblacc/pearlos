@@ -1,6 +1,9 @@
 import { ShieldAlert, ShieldCheck, AlertTriangle } from "lucide-react";
 import { JsonView } from "./JsonView";
 import { analyseLog, malwareOf } from "@/lib/twentyi";
+import { AskChange } from "./MaintenanceBits";
+
+export type Pkg = { id: string; name: string };
 
 /**
  * Purpose built views for the parts of 20i's answers whose layout is known.
@@ -168,16 +171,15 @@ export function CertTable({ data }: { data: unknown }) {
     </tbody></table>
   );
 }
-export function WebSwitches({ data }: { data: unknown }) {
-  if (!isObj(data) || !isObj(data.info)) return null;
-  const flags = arr(data.info.flags).map(String);
-  const force = flags.includes("ForceSSL");
-  return (
-    <div>
-      <div className="row" style={{ gap: 8 }}>{force ? <span className="pill green">on</span> : <span className="pill red">off</span>}<span>{force ? "Visitors are always sent to the secure https address." : "Visitors can still use the unprotected http address. Turn on Force HTTPS in 20i."}</span></div>
-      {flags.filter((f) => f !== "ForceSSL").length > 0 && <div className="faint" style={{ fontSize: 12.5, marginTop: 8 }}>Other switches on: {flags.filter((f) => f !== "ForceSSL").join(", ")}</div>}
-    </div>
-  );
+export function ForceSsl({ data }: { data: unknown }) {
+  if (typeof data !== "boolean") return null;
+  return <div className="row" style={{ gap: 8 }}>{data ? <span className="pill green">on</span> : <span className="pill red">off</span>}<span>{data ? "Visitors are always sent to the secure https address." : "Visitors can still use the unprotected http address."}</span></div>;
+}
+export function BlockedIps({ data, pkg }: { data: unknown; pkg?: Pkg }) {
+  if (data != null && !Array.isArray(data)) return null;
+  const list = arr(data).map(String);
+  if (!list.length) return <span className="faint">No addresses are blocked. Attacking addresses can be blocked from the Logs tab.</span>;
+  return <table className="table"><tbody>{list.map((ip) => <tr key={ip}><td className="mono">{ip}</td><td style={{ textAlign: "right" }}>{pkg && <AskChange kind="unblock_ip" packageId={pkg.id} site={pkg.name} value={ip} label="Unblock" />}</td></tr>)}</tbody></table>;
 }
 export function MaintenanceView({ data }: { data: unknown }) {
   const list = rows(data);
@@ -212,7 +214,7 @@ export function WpChecksum({ data }: { data: unknown }) {
     </div>
   );
 }
-export function WpItems({ data, kind }: { data: unknown; kind: "plugin" | "theme" }) {
+export function WpItems({ data, kind, pkg }: { data: unknown; kind: "plugin" | "theme"; pkg?: Pkg }) {
   const list = rows(isObj(data) ? (data.plugins ?? data.themes) : data);
   if (!list.length || !list.some((p) => "status" in p && "version" in p)) return null;
   const due = list.filter((p) => text(p.update) === "available").length, active = list.filter((p) => /active/.test(text(p.status)) && text(p.status) !== "inactive").length;
@@ -224,14 +226,15 @@ export function WpItems({ data, kind }: { data: unknown; kind: "plugin" | "theme
         {due > 0 ? <span className="pill amber">{due} need updating</span> : <span className="pill green">all up to date</span>}
         {list.length - active > 0 && <span className="pill">{list.length - active} switched off</span>}
       </div>
-      <table className="table"><thead><tr><th>{kind === "plugin" ? "Plugin" : "Theme"}</th><th>Status</th><th>Version</th><th>Update</th></tr></thead><tbody>
+      <table className="table"><thead><tr><th>{kind === "plugin" ? "Plugin" : "Theme"}</th><th>Status</th><th>Version</th><th>Update</th><th /></tr></thead><tbody>
         {[...list].sort((a, b) => order(a) - order(b)).map((p, i) => (
           <tr key={i}><td><b>{text(p.title) || text(p.name)}</b>{p.title ? <span className="faint mono" style={{ fontSize: 11.5, marginLeft: 8 }}>{text(p.name)}</span> : null}</td>
             <td><span className={`pill ${text(p.status) === "inactive" ? "" : "green"}`}>{text(p.status)}</span></td><td className="mono">{text(p.version)}</td>
-            <td>{text(p.update) === "available" ? <span className="pill amber">{p.update_version ? `to ${text(p.update_version)}` : "available"}</span> : <span className="faint">none</span>}</td></tr>
+            <td>{text(p.update) === "available" ? <span className="pill amber">{p.update_version ? `to ${text(p.update_version)}` : "available"}</span> : <span className="faint">none</span>}</td>
+            <td style={{ textAlign: "right" }}>{pkg && text(p.status) === "inactive" && /^[\w.-]+$/.test(text(p.name)) && <AskChange kind={kind === "plugin" ? "plugin_remove" : "theme_remove"} packageId={pkg.id} site={pkg.name} value={text(p.name)} label="Remove" />}</td></tr>
         ))}
       </tbody></table>
-      {kind === "plugin" && list.length - active > 0 && <p className="faint" style={{ fontSize: 12.5, marginBottom: 0 }}>Plugins that are switched off can still be attacked. Delete the ones you do not use.</p>}
+      {list.length - active > 0 && <p className="faint" style={{ fontSize: 12.5, marginBottom: 0 }}>{kind === "plugin" ? "Plugins that are switched off can still be attacked." : "Unused themes can still be attacked. Keep one default theme as a fallback."} Remove asks for the change on the Maintenance page, where it waits for approval and a backup is taken first.</p>}
     </>
   );
 }
@@ -291,7 +294,7 @@ export function MailView({ data, domain }: { data: unknown; domain: string }) {
 }
 
 /* ---------- logs ---------- */
-export function LogView({ data }: { data: unknown }) {
+export function LogView({ data, pkg }: { data: unknown; pkg?: Pkg }) {
   if (!isObj(data) || typeof data.access_log !== "string") return null;
   const r = analyseLog(data.access_log);
   const err = typeof data.error_log === "string" ? data.error_log.trim() : "";
@@ -308,10 +311,10 @@ export function LogView({ data }: { data: unknown }) {
         <div className="card">
           <div className="card-head"><span className="h2">Suspicious visitors</span><span className="faint" style={{ fontSize: 12 }}>addresses behaving like an attack in this log</span></div>
           {r.suspects.length === 0 ? <div className="row" style={{ gap: 8, color: "var(--green)" }}><ShieldCheck size={18} /> Nothing in this log looks like an attack.</div> : (
-            <table className="table"><thead><tr><th>Address</th><th>Why</th><th className="num">Requests</th><th>Identifies as</th></tr></thead><tbody>
-              {r.suspects.map((v) => <tr key={v.ip}><td className="mono">{v.ip}</td><td><span className="pill red">{v.why}</span></td><td className="num">{v.hits}</td><td className="faint" style={{ fontSize: 12, maxWidth: 360 }}>{v.agent}</td></tr>)}
+            <table className="table"><thead><tr><th>Address</th><th>Why</th><th className="num">Requests</th><th>Identifies as</th><th /></tr></thead><tbody>
+              {r.suspects.map((v) => <tr key={v.ip}><td className="mono">{v.ip}</td><td><span className="pill red">{v.why}</span></td><td className="num">{v.hits}</td><td className="faint" style={{ fontSize: 12, maxWidth: 320 }}>{v.agent}</td><td style={{ textAlign: "right" }}>{pkg && <AskChange kind="block_ip" packageId={pkg.id} site={pkg.name} value={v.ip} label="Block" />}</td></tr>)}
             </tbody></table>)}
-          {r.suspects.length > 0 && <p className="faint" style={{ fontSize: 12.5, marginBottom: 0 }}>To block an address: 20i, Manage Hosting, Block Visitors. Blocked addresses appear on the Security tab.</p>}
+          {r.suspects.length > 0 && <p className="faint" style={{ fontSize: 12.5, marginBottom: 0 }}>Block stops that address reaching this site. Blocked addresses are listed on the Security tab, where they can be unblocked.</p>}
         </div>
         <div className="grid g2" style={{ alignItems: "start" }}>
           <div className="card"><div className="card-head"><span className="h2">Busiest visitors</span><span className="faint" style={{ fontSize: 12 }}>{count(r.bots)} of {count(r.lines)} requests are from bots</span></div>

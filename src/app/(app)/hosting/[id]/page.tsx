@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, RefreshCw, Activity } from "lucide-react";
+import { ArrowLeft, RefreshCw, Activity, Wrench } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getSecret } from "@/lib/secrets";
@@ -16,20 +16,20 @@ const TABS: [PackageTab, string][] = [["overview", "Overview"], ["usage", "Usage
 const TITLES: Record<string, [string, string?]> = {
   package: ["Package"], web: ["Server and addresses"], limits: ["What this plan allows"], stackUsers: ["People with a control panel login"], documentRoots: ["Folders each name is served from"],
   usage: ["Disk and bandwidth used"], bandwidth: ["Bandwidth and visits"], cdn: ["CDN traffic"],
-  malwareScan: ["Malware scan", "20i's own scan of the files on the server"], malwareReport: ["Latest malware report"], certificates: ["SSL certificates"], blockedIps: ["Blocked IP addresses"], blockedCountries: ["Blocked countries"], maintenance: ["Maintenance mode"], hotlinking: ["Hotlink protection"],
+  malwareScan: ["Malware scan", "20i's own scan of the files on the server"], malwareReport: ["Latest malware report"], vulnerabilities: ["Known weaknesses in installed software", "from 20i's vulnerability scanner"], forceSsl: ["Force HTTPS"], certificates: ["SSL certificates"], blockedIps: ["Blocked IP addresses"], blockedCountries: ["Blocked countries"], maintenance: ["Maintenance mode"], hotlinking: ["Hotlink protection"],
   installed: ["Is WordPress installed"], version: ["WordPress version"], checksum: ["Core files check", "compares WordPress's own files with the official ones"], plugins: ["Plugins"], themes: ["Themes"], users: ["WordPress users"], admins: ["WordPress administrators"], settings: ["WordPress settings"],
   php: ["PHP version"], applications: ["Installed applications"], cache: ["How long browsers keep files"], databases: ["Databases"], subdomains: ["Subdomains"], redirects: ["Redirects"], tasks: ["Scheduled tasks (cron)"], indexing: ["Directory listing"],
   logs: ["Access and error logs"],
 };
 const WIDE = new Set(["plugins", "themes", "users", "admins", "databases", "web", "certificates", "malwareReport", "limits", "redirects"]);
 // purpose built displays for the parts whose layout is known; anything they do not recognise falls back to the plain view
-const VIEWS: Record<string, (d: unknown) => React.ReactNode> = {
+const VIEWS: Record<string, (d: unknown, pkg: V.Pkg) => React.ReactNode> = {
   package: (d) => V.PackageSummary({ data: d }), web: (d) => V.WebSummary({ data: d }), limits: (d) => V.LimitsSummary({ data: d }),
   usage: (d) => V.UsageStats({ data: d }), bandwidth: (d) => V.TrafficCharts({ data: d }), cdn: (d) => V.CdnCharts({ data: d }),
-  malwareScan: (d) => V.MalwareView({ data: d }), certificates: (d) => V.CertTable({ data: d }), maintenance: (d) => V.MaintenanceView({ data: d }),
-  version: (d) => V.WpVersion({ data: d }), checksum: (d) => V.WpChecksum({ data: d }), plugins: (d) => V.WpItems({ data: d, kind: "plugin" }), themes: (d) => V.WpItems({ data: d, kind: "theme" }),
+  malwareScan: (d) => V.MalwareView({ data: d }), forceSsl: (d) => V.ForceSsl({ data: d }), blockedIps: (d, pkg) => V.BlockedIps({ data: d, pkg }), certificates: (d) => V.CertTable({ data: d }), maintenance: (d) => V.MaintenanceView({ data: d }),
+  version: (d) => V.WpVersion({ data: d }), checksum: (d) => V.WpChecksum({ data: d }), plugins: (d, pkg) => V.WpItems({ data: d, kind: "plugin", pkg }), themes: (d, pkg) => V.WpItems({ data: d, kind: "theme", pkg }),
   php: (d) => V.PhpView({ data: d }), cache: (d) => V.CacheView({ data: d }), redirects: (d) => V.RedirectsView({ data: d }), indexing: (d) => V.IndexingView({ data: d }), databases: (d) => V.DatabasesView({ data: d }),
-  logs: (d) => V.LogView({ data: d }),
+  logs: (d, pkg) => V.LogView({ data: d, pkg }),
 };
 // these are shown as their own blocks of cards and charts, not inside one card
 const BARE = new Set(["usage", "bandwidth", "cdn", "logs"]);
@@ -62,6 +62,7 @@ export default async function PackagePage({ params, searchParams }: { params: Pr
       <PageHead eyebrow={`20i hosting${pkg.packageTypeName ? ` · ${pkg.packageTypeName}` : ""}`} title={name} sub={names.filter((n) => n !== name).slice(0, 6).join(", ") || undefined}>
         {pkg.enabled === false ? <span className="pill red">disabled</span> : pkgPart.ok ? <span className="pill green">active</span> : null}
         {monitor && <Link href={`/monitors/${monitor.id}`} className="btn"><Activity /> Monitoring{monitor.status === "down" ? ": down" : monitor.grade ? ` · grade ${monitor.grade}` : ""}</Link>}
+        <Link href="/hosting/maintenance" className="btn"><Wrench /> Maintenance</Link>
         <Link href={`/hosting/${id}?tab=${tab}&fresh=1`} className="btn" prefetch={false}><RefreshCw /> Refresh from 20i</Link>
       </PageHead>
       {!pkgPart.ok && <div className="flash">Could not read this package from 20i: {pkgPart.error}</div>}
@@ -71,13 +72,12 @@ export default async function PackagePage({ params, searchParams }: { params: Pr
         <span className="faint" style={{ fontSize: 12 }}>Read from 20i {ago(new Date(oldest))}. Passwords and keys are never shown.</span>
       </div>
 
-      {tab === "overview" && pkgPart.ok && <div style={{ marginBottom: 16 }}><PartCard title="Package" part={pkgPart} view={VIEWS.package(pkgPart.data)} /></div>}
+      {tab === "overview" && pkgPart.ok && <div style={{ marginBottom: 16 }}><PartCard title="Package" part={pkgPart} view={VIEWS.package(pkgPart.data, { id, name })} /></div>}
       {allMissing && tab === "wordpress" && <div className="card empty">20i reports no WordPress details for this package. It is probably not a WordPress site.</div>}
       {!(allMissing && tab === "wordpress") && (
         <div className="grid g2" style={{ alignItems: "start" }}>
           {keys.map((k) => {
-            const p = parts[k], view = p.ok ? VIEWS[k]?.(p.data) : null;
-            if (tab === "security" && k === "web") return <div key={k}><PartCard title="Force HTTPS" part={p} view={p.ok ? V.WebSwitches({ data: p.data }) ?? <span className="faint">Not reported for this package.</span> : undefined} /></div>;
+            const p = parts[k], view = p.ok ? VIEWS[k]?.(p.data, { id, name }) : null;
             if (BARE.has(k) && view) return <div key={k} style={{ gridColumn: "1 / -1" }}>{view}<Raw data={p.data} /></div>;
             return (
               <div key={k} style={WIDE.has(k) || BARE.has(k) ? { gridColumn: "1 / -1" } : undefined}>

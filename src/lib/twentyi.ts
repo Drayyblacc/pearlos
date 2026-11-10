@@ -21,6 +21,9 @@ async function call(path: string, init?: { method: "POST"; body: unknown }) {
   try { return JSON.parse(text); } catch { return text; }
 }
 const api = (path: string) => call(path);
+/** A change sent to 20i. Used only by site maintenance, after a person has approved it. */
+export const post = async (path: string, body: unknown) => { const r = mask(await call(path, { method: "POST", body })); for (const k of [...cache.keys()]) if (k.startsWith(path.split("/").slice(0, 3).join("/"))) cache.delete(k); return r; };
+export const statusOf = (e: unknown) => (e as { status?: number })?.status ?? 0;
 
 /** Anything that looks like a password, key or token is dropped before it leaves this file, so it never reaches a page or the assistant. */
 const SECRET_KEY = /pass(word)?|secret|token|auth_?code|credential|private|api_?key|^key$|^hash$|salt|sso/i;
@@ -118,7 +121,7 @@ export const testTwentyi = async () => (await listHosting()).length;
 export const PACKAGE_PARTS = {
   overview: { package: "", web: "/web", limits: "/limits", stackUsers: "/stackUserList", documentRoots: "/web/documentRoots" },
   usage: { usage: "/web/usage", bandwidth: "/web/bandwidthStats", cdn: "/web/cdnStats" },
-  security: { malwareScan: "/web/malwareScan", malwareReport: "/web/malwareReport", certificates: "/web/certificates", web: "/web", blockedIps: "/web/blockedIpAddresses", blockedCountries: "/web/blockedCountries", maintenance: "/web/maintenanceMode", hotlinking: "/web/preventHotlinking" },
+  security: { malwareScan: "/web/malwareScan", malwareReport: "/web/malwareReport", vulnerabilities: "/web/softwareVulnerabilities", certificates: "/web/certificates", forceSsl: "/web/forceSSL", blockedIps: "/web/blockedIpAddresses", blockedCountries: "/web/blockedCountries", maintenance: "/web/maintenanceMode", hotlinking: "/web/preventHotlinking" },
   wordpress: { installed: "/web/wordpressIsInstalled", version: "/web/wordpressVersion", checksum: "/web/wordpressChecksum", plugins: "/web/wordpressPlugins", themes: "/web/wordpressThemes", users: "/web/wordpressUsers", admins: "/web/wordpressAdministrators", settings: "/web/wordpressSettings" },
   software: { php: "/web/phpVersion", applications: "/web/installedApplications", cache: "/web/stackCache", databases: "/web/mysqlDatabases", subdomains: "/web/subdomains", redirects: "/web/redirects", tasks: "/web/tasks", indexing: "/web/directoryIndexing" },
   email: {},
