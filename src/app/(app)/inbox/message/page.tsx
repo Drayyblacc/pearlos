@@ -11,7 +11,7 @@ const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${M
 export default async function Message({ searchParams }: { searchParams: Promise<{ acc?: string; folder?: string; uid?: string; images?: string }> }) {
   const user = await requireUser("inbox");
   const sp = await searchParams;
-  const acc = await mailAccountFor(user.id, sp.acc ?? "");
+  const acc = await mailAccountFor(user, sp.acc ?? "");
   if (!acc) notFound();
   const folder = sp.folder ?? "INBOX";
   const m = await readMessage(acc, folder, Number(sp.uid));

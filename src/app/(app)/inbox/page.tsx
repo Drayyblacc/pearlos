@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { Mail, Plus, Paperclip, Search, Settings2 } from "lucide-react";
+import { Mail, Plus, Paperclip, Search, Settings2, Lock, Briefcase } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { googleConfigured, googleFor } from "@/lib/google";
 import { listFolders, listMessages, myMailAccounts, type MailRow } from "@/lib/mail";
@@ -13,7 +13,7 @@ type GRow = { id: string; threadId: string; from: string; subject: string; date:
 export default async function Inbox({ searchParams }: { searchParams: Promise<{ src?: string; folder?: string; q?: string; error?: string; sent?: string }> }) {
   const user = await requireUser("inbox");
   const sp = await searchParams;
-  const accounts = await myMailAccounts(user.id);
+  const accounts = await myMailAccounts(user);
   const g = await googleFor(user.id);
   const gOk = await googleConfigured();
   const src = sp.src ?? accounts[0]?.id ?? (g ? "gmail" : undefined);
@@ -21,10 +21,20 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
 
   const sources = (
     <div className="card" style={{ padding: 12 }}>
-      <div className="eyebrow" style={{ padding: "4px 6px 8px" }}>Mailboxes</div>
-      {accounts.map((a) => (
-        <Link key={a.id} href={`/inbox?src=${a.id}`} className={`chat-link ${src === a.id ? "active" : ""}`}><Mail size={13} style={{ marginRight: 8 }} />{a.email}</Link>
-      ))}
+      {(["PERSONAL", "BUSINESS"] as const).map((sc) => {
+        const list = accounts.filter((a) => a.scope === sc);
+        if (!list.length) return null;
+        return (
+          <div key={sc}>
+            <div className="eyebrow" style={{ padding: "4px 6px 8px" }}>{sc === "PERSONAL" ? "Personal, only you" : "Business"}</div>
+            {list.map((a) => (
+              <Link key={a.id} href={`/inbox?src=${a.id}`} className={`chat-link ${src === a.id ? "active" : ""}`} title={sc === "PERSONAL" ? "Only you can open this mailbox" : a.userId === user.id ? "Business mailbox" : "Business mailbox shared with you"}>
+                {sc === "PERSONAL" ? <Lock size={13} style={{ marginRight: 8 }} /> : <Briefcase size={13} style={{ marginRight: 8 }} />}{a.email}
+              </Link>
+            ))}
+          </div>
+        );
+      })}
       {g ? <Link href="/inbox?src=gmail" className={`chat-link ${src === "gmail" ? "active" : ""}`}><Mail size={13} style={{ marginRight: 8 }} />{g.email}</Link>
         : gOk && <a href="/api/google/connect" className="chat-link"><Plus size={13} style={{ marginRight: 8 }} />Connect Gmail</a>}
       <Link href="/inbox/accounts" className="chat-link"><Settings2 size={13} style={{ marginRight: 8 }} />Add or manage</Link>

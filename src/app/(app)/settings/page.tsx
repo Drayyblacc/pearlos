@@ -4,22 +4,22 @@ import { saveSettingsAction } from "@/actions/settings";
 import { ollamaModels } from "@/lib/ai/providers";
 import { SECRET_FIELDS, secretStatus, type SecretName } from "@/lib/secrets";
 import { Connections, TestAlert } from "@/components/Connections";
-import { db, t } from "@/db";
+import { myMailAccounts } from "@/lib/mail";
 import { modelOptions } from "@/lib/chatdata";
 import { PageHead, Field } from "@/components/ui";
 import { OwnPasswordForm } from "@/components/TeamForms";
 
 export default async function SettingsPage() {
-  await requireUser("settings");
+  const user = await requireUser("settings");
   const s = await getSettings();
   const local = await ollamaModels();
   const status = await secretStatus();
-  const boxes = await db.select({ id: t.mailAccounts.id, email: t.mailAccounts.email }).from(t.mailAccounts);
+  const boxes = (await myMailAccounts(user)).map((a) => ({ id: a.id, email: a.email })); // never other people's personal mailboxes
   const models = await modelOptions((["ollama", "anthropic", "openrouter"] as const).filter((p) => s.ai.enabled[p]));
   const appUrl = process.env.APP_URL ?? "";
   const f = (n: SecretName, secret = true) => ({ name: n, label: SECRET_FIELDS[n].label, hint: SECRET_FIELDS[n].hint, secret, status: status[n] });
   const groups = [
-    { id: "anthropic", title: "Claude (paid)", note: "Best quality. Pay per use.", fields: [f("ANTHROPIC_API_KEY")] },
+    { id: "anthropic", title: "Claude (paid)", note: "Best quality. Pay per use.", fields: [f("ANTHROPIC_API_KEY"), f("ANTHROPIC_WORKSPACE_ID", false)] },
     { id: "openrouter", title: "OpenRouter (paid and free)", note: "One key for many models, including free ones whose names end in :free.", fields: [f("OPENROUTER_API_KEY")] },
     { id: "ollama", title: "Local AI (free)", note: `Runs on this computer through the Ollama app. ${local.length ? `Installed: ${local.join(", ")}.` : "No models installed yet: in Terminal run ollama pull qwen3:8b"}`, fields: [f("OLLAMA_URL", false)] },
     { id: "fish", title: "Assistant voice (Fish Audio)", note: "Optional. Without it the browser voice is used.", fields: [f("FISH_AUDIO_API_KEY"), f("FISH_AUDIO_VOICE_ID", false)] },

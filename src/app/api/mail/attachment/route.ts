@@ -6,7 +6,7 @@ export async function GET(req: Request) {
   const user = await currentUser();
   if (!user || !canOpen(user, "inbox")) return new Response("Not allowed", { status: 403 });
   const sp = new URL(req.url).searchParams;
-  const acc = await mailAccountFor(user.id, sp.get("acc") ?? "");
+  const acc = await mailAccountFor(user, sp.get("acc") ?? "");
   if (!acc) return new Response("Not found", { status: 404 });
   const att = await getAttachment(acc, sp.get("folder") ?? "INBOX", Number(sp.get("uid")), Number(sp.get("i")));
   if (!att) return new Response("Not found", { status: 404 });

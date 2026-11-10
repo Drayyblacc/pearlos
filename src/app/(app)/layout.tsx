@@ -1,12 +1,13 @@
 import Link from "next/link";
 import { MessageSquare, Cpu, Cloud, Lock } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { sql } from "drizzle-orm";
+import { and, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { canOpen } from "@/lib/permissions";
 import { APP_NAME, APP_TAGLINE } from "@/lib/brand";
 import { getSettings } from "@/lib/settings";
 import { Sidebar, type NavItem } from "@/components/Sidebar";
+import { queueVisibleTo } from "@/lib/mail";
 
 export const dynamic = "force-dynamic";
 
@@ -15,7 +16,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const s = await getSettings();
   const can = (m: Parameters<typeof canOpen>[1]) => canOpen(user, m);
 
-  const [waiting] = can("queue") ? await db.select({ n: sql<number>`count(*)::int` }).from(t.queueItems).where(sql`spam = false and status in ('new','drafted')`) : [{ n: 0 }];
+  const [waiting] = can("queue") ? await db.select({ n: sql<number>`count(*)::int` }).from(t.queueItems).where(and(sql`spam = false and status in ('new','drafted')`, await queueVisibleTo(user))) : [{ n: 0 }];
   const work: NavItem[] = [
     { key: "dashboard", href: "/", label: "Dashboard" },
     ...(can("queue") ? [{ key: "queue", href: "/queue", label: "Approvals", badge: waiting.n ? String(waiting.n) : undefined } as NavItem] : []),

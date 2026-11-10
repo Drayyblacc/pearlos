@@ -1,11 +1,12 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { getSettings } from "@/lib/settings";
-import { sendMail } from "@/lib/mail";
+import { canUseMailbox, queueVisibleTo, sendMail } from "@/lib/mail";
+import type { User } from "@/db/schema";
 import { triage } from "@/lib/agent/inbox";
 import { runRoutine } from "@/lib/routines";
 import { str } from "@/lib/format";
@@ -13,8 +14,9 @@ import { blocked, ensureDeal, onOutbound } from "@/lib/sales";
 
 export type QState = { ok?: string; error?: string } | undefined;
 
-async function load(id: string) {
-  const [item] = await db.select().from(t.queueItems).where(eq(t.queueItems.id, id));
+async function load(id: string, user: User) {
+  // incoming email can only be handled by people who can open the mailbox it arrived in
+  const [item] = await db.select().from(t.queueItems).where(and(eq(t.queueItems.id, id), await queueVisibleTo(user)));
   if (!item) throw new Error("Item not found");
   return item;
 }
@@ -26,7 +28,7 @@ function draftFrom(fd: FormData) {
 /** Sends the approved reply. Nothing leaves Pearl OS on its own; this is the only path. */
 export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
   const user = await requireUser("queue");
-  const item = await load(String(fd.get("id")));
+  const item = await load(String(fd.get("id")), user);
   if (item.status === "sent") return { error: "Already sent." };
   const d = draftFrom(fd);
   if (!d.draftTo || !d.draftBody.trim()) return { error: "Add a recipient and a message." };
@@ -34,7 +36,7 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
   const accountId = str(fd.get("accountId")) ?? item.mailAccountId ?? s.agent.defaultSendAccountId;
   const [acc] = accountId ? await db.select().from(t.mailAccounts).where(eq(t.mailAccounts.id, accountId)) : [];
   if (!acc) return { error: "No mailbox to send from. Choose one, or set a default in Settings, Inbox agent." };
-  if (acc.userId !== user.id && user.role !== "OWNER") return { error: "Only the mailbox owner or the business owner can send from this mailbox." };
+  if (!canUseMailbox(user, acc)) return { error: "You do not have access to this mailbox. Choose another one to send from." };
   if (await blocked(d.draftTo)) return { error: "This address asked not to be contacted. It is on the do not contact list." };
   await db.update(t.queueItems).set(d).where(eq(t.queueItems.id, item.id));
   try {
@@ -63,14 +65,16 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
     if (["email", "website", "followup", "prospect"].includes(item.source)) await onOutbound(clientId);
   }
   await logActivity({ userId: user.id, action: "create", entity: "email", entityId: item.id,
-    summary: `${user.name} approved and sent a reply to ${d.draftTo}: "${d.draftSubject}"`, meta: { from: acc.email, to: d.draftTo, subject: d.draftSubject, body: d.draftBody } });
+    ...(acc.scope === "PERSONAL"
+      ? { summary: `${user.name} sent an email from a personal mailbox` }
+      : { summary: `${user.name} approved and sent a reply to ${d.draftTo}: "${d.draftSubject}"`, meta: { from: acc.email, to: d.draftTo, subject: d.draftSubject, body: d.draftBody } }) });
   revalidatePath("/queue");
   return { ok: `Sent from ${acc.email}.` };
 }
 
 export async function saveDraft(_: QState, fd: FormData): Promise<QState> {
   const user = await requireUser("queue");
-  const item = await load(String(fd.get("id")));
+  const item = await load(String(fd.get("id")), user);
   await db.update(t.queueItems).set(draftFrom(fd)).where(eq(t.queueItems.id, item.id));
   await logActivity({ userId: user.id, action: "update", entity: "email", entityId: item.id, summary: `${user.name} edited the draft reply to ${item.fromEmail}` });
   revalidatePath("/queue");
@@ -79,16 +83,16 @@ export async function saveDraft(_: QState, fd: FormData): Promise<QState> {
 
 export async function regenerate(_: QState, fd: FormData): Promise<QState> {
   const user = await requireUser("queue");
-  const item = await load(String(fd.get("id")));
+  const item = await load(String(fd.get("id")), user);
   const r = await triage(item, str(fd.get("instruction")) ?? undefined);
   await logActivity({ userId: user.id, action: "update", entity: "email", entityId: item.id, summary: `${user.name} asked the agent to redraft the reply to ${item.fromEmail}` });
   revalidatePath("/queue");
-  return r ? { ok: "New draft ready." } : { error: (await load(item.id)).error ?? "The AI could not draft a reply." };
+  return r ? { ok: "New draft ready." } : { error: (await load(item.id, user)).error ?? "The AI could not draft a reply." };
 }
 
 export async function setStatus(fd: FormData) {
   const user = await requireUser("queue");
-  const item = await load(String(fd.get("id")));
+  const item = await load(String(fd.get("id")), user);
   const status = String(fd.get("status"));
   const spam = fd.get("spam");
   await db.update(t.queueItems).set({
@@ -103,7 +107,7 @@ export async function setStatus(fd: FormData) {
 
 export async function taskFromItem(fd: FormData) {
   const user = await requireUser("queue");
-  const item = await load(String(fd.get("id")));
+  const item = await load(String(fd.get("id")), user);
   const [task] = await db.insert(t.tasks).values({
     title: `${item.fromName || item.fromEmail}: ${item.summary || item.subject}`.slice(0, 200),
     details: `From ${item.fromEmail} via ${item.source}\n\n${(item.body ?? "").slice(0, 3000)}`,

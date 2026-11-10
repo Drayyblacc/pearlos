@@ -6,7 +6,7 @@ import { canOpen, type Module } from "@/lib/permissions";
 import { visibleTasks } from "@/lib/visibility";
 import { logActivity } from "@/lib/log";
 import { financeSummary } from "@/lib/finance";
-import { listMessages, mailAccountFor, myMailAccounts, readMessage } from "@/lib/mail";
+import { listMessages, mailAccountFor, myMailAccounts, queueVisibleTo, readMessage } from "@/lib/mail";
 import { readPage, mapSite, webSearch } from "@/lib/web";
 import type { ToolDef } from "./providers";
 
@@ -120,8 +120,9 @@ const TOOLS: Tool[] = [
     name: "search_mail", module: "inbox",
     description: "Search the user's connected mailboxes (inbox) by sender, subject or text. Empty query returns the latest messages.",
     parameters: { type: "object", properties: { query: { type: "string" } } },
-    run: async ({ query }, { user }) => {
-      const accs = await myMailAccounts(user.id);
+    run: async ({ query }, { user, scope }) => {
+      // personal mailboxes are only read from a personal chat
+      const accs = await myMailAccounts(user, scope === "BUSINESS");
       if (!accs.length) return { error: "No mailbox connected. The user can add one in Inbox." };
       const out = [];
       for (const a of accs) {
@@ -137,12 +138,12 @@ const TOOLS: Tool[] = [
     name: "read_mail", module: "inbox",
     description: "Read the full text of one email found with search_mail.",
     parameters: { type: "object", properties: { accountId: { type: "string" }, uid: { type: "number" } }, required: ["accountId", "uid"] },
-    run: async ({ accountId, uid }, { user }) => {
-      const a = await mailAccountFor(user.id, String(accountId));
-      if (!a) return { error: "Mailbox not found" };
+    run: async ({ accountId, uid }, { user, scope }) => {
+      const a = await mailAccountFor(user, String(accountId));
+      if (!a || (scope === "BUSINESS" && a.scope === "PERSONAL")) return { error: "Mailbox not found" };
       const m = await readMessage(a, "INBOX", Number(uid));
       if (!m) return { error: "Message not found" };
-      await logActivity({ userId: user.id, actorType: "AI", action: "view", entity: "email", summary: `AI read the email "${m.subject}" for ${user.name}` });
+      await logActivity({ userId: user.id, actorType: "AI", action: "view", entity: "email", summary: a.scope === "PERSONAL" ? `AI read a personal email for ${user.name}` : `AI read the email "${m.subject}" for ${user.name}` });
       return { from: m.from, to: m.to, date: m.date, subject: m.subject, text: m.text.slice(0, 6000), attachments: m.attachments.map((x) => x.filename) };
     },
   },
@@ -176,8 +177,12 @@ const TOOLS: Tool[] = [
     name: "list_approvals", module: "queue",
     description: "List messages waiting for approval in the inbox agent queue, with who sent them, what they want and how urgent.",
     parameters: { type: "object", properties: {} },
-    run: async () => db.select({ id: t.queueItems.id, from: t.queueItems.fromName, email: t.queueItems.fromEmail, subject: t.queueItems.subject, summary: t.queueItems.summary, urgency: t.queueItems.urgency, category: t.queueItems.category, received: t.queueItems.receivedAt })
-      .from(t.queueItems).where(and(eq(t.queueItems.spam, false), sql`${t.queueItems.status} in ('new','drafted')`)).orderBy(desc(t.queueItems.receivedAt)).limit(30),
+    run: async (_a, { user, scope }) => db.select({ id: t.queueItems.id, from: t.queueItems.fromName, email: t.queueItems.fromEmail, subject: t.queueItems.subject, summary: t.queueItems.summary, urgency: t.queueItems.urgency, category: t.queueItems.category, received: t.queueItems.receivedAt })
+      .from(t.queueItems).leftJoin(t.mailAccounts, eq(t.mailAccounts.id, t.queueItems.mailAccountId))
+      .where(and(eq(t.queueItems.spam, false), sql`${t.queueItems.status} in ('new','drafted')`, await queueVisibleTo(user),
+        // mail from a personal mailbox is only listed in a personal chat
+        scope === "BUSINESS" ? sql`(${t.mailAccounts.scope} is null or ${t.mailAccounts.scope} = 'BUSINESS' or ${t.queueItems.source} <> 'email')` : undefined))
+      .orderBy(desc(t.queueItems.receivedAt)).limit(30),
   },
   {
     name: "list_deals", module: "sales",

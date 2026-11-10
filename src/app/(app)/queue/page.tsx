@@ -9,6 +9,7 @@ import { QueueEditor } from "@/components/QueueEditor";
 import { checkInboxNow, setStatus, taskFromItem } from "@/actions/queue";
 import { ago, dateTime } from "@/lib/format";
 import { Act } from "@/components/Act";
+import { myMailAccounts, queueVisibleTo } from "@/lib/mail";
 
 const SRC = { email: Mail, website: Globe, invoice: Receipt, reminder: BellRing } as const;
 const TABS = [["waiting", "Waiting"], ["sent", "Sent"], ["dismissed", "Dismissed"], ["spam", "Spam"]] as const;
@@ -21,18 +22,18 @@ export default async function Queue({ searchParams }: { searchParams: Promise<{ 
     : tab === "dismissed" ? eq(t.queueItems.status, "dismissed")
     : tab === "spam" ? and(eq(t.queueItems.spam, true), inArray(t.queueItems.status, ["new", "drafted"]))
     : and(eq(t.queueItems.spam, false), inArray(t.queueItems.status, ["new", "drafted"]));
+  const mine = await queueVisibleTo(user); // email only from mailboxes this person can open
   const items = await db.select({ q: t.queueItems, client: t.clients.name }).from(t.queueItems).leftJoin(t.clients, eq(t.clients.id, t.queueItems.clientId))
-    .where(where).orderBy(tab === "waiting" ? sql`case ${t.queueItems.urgency} when 'high' then 0 when 'normal' then 1 else 2 end` : desc(t.queueItems.receivedAt), desc(t.queueItems.receivedAt)).limit(100);
+    .where(and(where, mine)).orderBy(tab === "waiting" ? sql`case ${t.queueItems.urgency} when 'high' then 0 when 'normal' then 1 else 2 end` : desc(t.queueItems.receivedAt), desc(t.queueItems.receivedAt)).limit(100);
   const [counts] = await db.select({
     waiting: sql<number>`count(*) filter (where spam = false and status in ('new','drafted'))::int`,
     spam: sql<number>`count(*) filter (where spam = true and status in ('new','drafted'))::int`,
-  }).from(t.queueItems);
+  }).from(t.queueItems).where(mine);
   const [routine] = await db.select().from(t.routines).where(eq(t.routines.key, "inbox_check"));
-  const sel = sp.id ? (await db.select({ q: t.queueItems, client: t.clients }).from(t.queueItems).leftJoin(t.clients, eq(t.clients.id, t.queueItems.clientId)).where(eq(t.queueItems.id, sp.id)))[0] : items[0] ? { q: items[0].q, client: null } : undefined;
-  const boxes = await db.select({ id: t.mailAccounts.id, email: t.mailAccounts.email, signature: t.mailAccounts.signature }).from(t.mailAccounts)
-    .where(user.role === "OWNER" ? undefined : eq(t.mailAccounts.userId, user.id));
+  const sel = sp.id ? (await db.select({ q: t.queueItems, client: t.clients }).from(t.queueItems).leftJoin(t.clients, eq(t.clients.id, t.queueItems.clientId)).where(and(eq(t.queueItems.id, sp.id), mine)))[0] : items[0] ? { q: items[0].q, client: null } : undefined;
+  const boxes = (await myMailAccounts(user)).map((a) => ({ id: a.id, email: a.email, signature: a.signature }));
   const s = await getSettings();
-  const watched = await db.select({ email: t.mailAccounts.email }).from(t.mailAccounts).where(eq(t.mailAccounts.watch, true));
+  const watched = (await myMailAccounts(user)).filter((a) => a.watch);
   const href = (extra: Record<string, string>) => "/queue?" + new URLSearchParams({ tab, ...extra }).toString();
 
   return (

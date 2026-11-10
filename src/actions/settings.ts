@@ -5,7 +5,7 @@ import { logActivity } from "@/lib/log";
 import { getSettings, saveSettings } from "@/lib/settings";
 import type { Provider } from "@/lib/ai/providers";
 import { str, toNum } from "@/lib/format";
-import { SECRET_FIELDS, saveSecrets, getSecret, ollamaBase, type SecretName } from "@/lib/secrets";
+import { SECRET_FIELDS, saveSecrets, getSecret, ollamaBase, anthropicHeaders, type SecretName } from "@/lib/secrets";
 import { findTelegramChat, testChannel } from "@/lib/notify";
 import { testStripe } from "@/lib/stripe";
 import { testTwentyi } from "@/lib/twentyi";
@@ -101,13 +101,14 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
       // a real one-word request, so a key with no credit behind it is caught here and not later in a chat
       const s = await getSettings();
       const r = await fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        method: "POST", headers: await anthropicHeaders(key),
         body: JSON.stringify({ model: s.ai.models.anthropic, max_tokens: 5, messages: [{ role: "user", content: "Say ok" }] }), signal: AbortSignal.timeout(20000),
       });
       if (r.ok) return { ok: `Claude API key works with ${s.ai.models.anthropic}.` };
       const j = (await r.json().catch(() => null)) as { error?: { type?: string; message?: string } } | null;
       const why = (j?.error?.message ?? "").slice(0, 200);
       if (r.status === 401) return { error: "Claude did not accept the key. Create a new key in the Console and paste it again." };
+      if (/workspace/i.test(why)) return { error: "The key is right, but it is not tied to a workspace. Either create a new key in the Console and choose a workspace for it (the simplest fix), or paste your workspace ID into the Claude workspace ID box here and save." };
       if (/credit balance/i.test(why)) return { error: "The key is right, but its organization has no API credit. Check the balance at platform.claude.com/settings/billing, and that the key was created in the organization linked to your plan." };
       if (r.status === 404 || /model/i.test(why)) return { error: `The key works, but the model "${s.ai.models.anthropic}" is not available to it. Change the Claude model under AI models below. Claude said: ${why}` };
       if (r.status === 429) return { error: `The key works, but Claude says the limit is reached: ${why}` };

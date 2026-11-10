@@ -1,5 +1,5 @@
 import "server-only";
-import { getSecret, ollamaBase } from "@/lib/secrets";
+import { anthropicHeaders, getSecret, ollamaBase } from "@/lib/secrets";
 
 export type Provider = "ollama" | "anthropic" | "openrouter";
 export const PROVIDERS: Record<Provider, { label: string; local: boolean }> = {
@@ -61,7 +61,7 @@ async function anthropicChat({ model, system, turns, tools, signal }: Parameters
   const res = await fetch("https://api.anthropic.com/v1/messages", {
     method: "POST",
     signal,
-    headers: { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
+    headers: await anthropicHeaders(key),
     body: JSON.stringify({
       model, system, max_tokens: 4096, messages,
       tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.parameters })),

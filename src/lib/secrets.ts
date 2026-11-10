@@ -6,6 +6,7 @@ import { decrypt, encrypt } from "./crypto";
 /** Connection keys the owner manages inside Settings. Stored encrypted; a value in the server environment is used as a fallback. */
 export const SECRET_FIELDS = {
   ANTHROPIC_API_KEY: { label: "Claude API key", group: "anthropic", hint: "console.anthropic.com, API Keys" },
+  ANTHROPIC_WORKSPACE_ID: { label: "Claude workspace ID", group: "anthropic", hint: "Optional. Only needed if your key is not tied to a workspace. Console, Settings, Workspaces (starts with wrkspc_)" },
   OPENROUTER_API_KEY: { label: "OpenRouter API key", group: "openrouter", hint: "openrouter.ai/keys" },
   OLLAMA_URL: { label: "Local AI address", group: "ollama", hint: "Leave empty for this computer (http://localhost:11434)" },
   FISH_AUDIO_API_KEY: { label: "Fish Audio API key", group: "fish", hint: "fish.audio, API keys" },
@@ -28,7 +29,7 @@ export const SECRET_FIELDS = {
   FIRECRAWL_URL: { label: "Firecrawl address", group: "firecrawl", hint: "Leave empty for firecrawl.dev; set it only if you host Firecrawl yourself" },
 } as const;
 export type SecretName = keyof typeof SECRET_FIELDS;
-const PLAIN: SecretName[] = ["OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL", "FIRECRAWL_URL"]; // not sensitive, may be shown in full
+const PLAIN: SecretName[] = ["ANTHROPIC_WORKSPACE_ID", "OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL", "FIRECRAWL_URL"]; // not sensitive, may be shown in full
 
 let cache: { at: number; values: Partial<Record<SecretName, string>> } | null = null;
 
@@ -72,3 +73,9 @@ export async function saveSecrets(changes: Partial<Record<SecretName, string | n
 }
 
 export const ollamaBase = async () => ((await getSecret("OLLAMA_URL")) || "http://localhost:11434").replace(/\/$/, "");
+
+/** Headers for every Claude API request. The workspace header is only sent when one is saved. */
+export async function anthropicHeaders(key: string): Promise<Record<string, string>> {
+  const ws = (await getSecret("ANTHROPIC_WORKSPACE_ID"))?.trim();
+  return { "content-type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01", ...(ws && /^[\w-]{1,100}$/.test(ws) ? { "anthropic-workspace-id": ws } : {}) };
+}

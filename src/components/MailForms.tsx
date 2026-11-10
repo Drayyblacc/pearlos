@@ -1,6 +1,6 @@
 "use client";
 import { useActionState, useState } from "react";
-import { Send, Paperclip, PlugZap } from "lucide-react";
+import { Send, Paperclip, PlugZap, Lock, Briefcase } from "lucide-react";
 import { addMailAccount, sendFromMailbox, updateMailbox, type MailState } from "@/actions/mail";
 
 const PRESETS: Record<string, { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }> = {
@@ -10,7 +10,37 @@ const PRESETS: Record<string, { imapHost: string; imapPort: number; smtpHost: st
   custom: { imapHost: "", imapPort: 993, smtpHost: "", smtpPort: 465 },
 };
 
-export function AddMailboxForm() {
+type Person = { id: string; name: string };
+
+/** Personal or business, and for a business mailbox exactly who may open it. */
+function AccessPicker({ scope: initial, shared, colleagues, canChangeScope = true }: { scope: "PERSONAL" | "BUSINESS"; shared: string[]; colleagues: Person[]; canChangeScope?: boolean }) {
+  const [scope, setScope] = useState(initial);
+  return (
+    <div className="field full">
+      <label>Who is this mailbox for</label>
+      {canChangeScope ? (
+        <div className="seg" style={{ alignSelf: "flex-start" }}>
+          <button type="button" className={scope === "PERSONAL" ? "on" : ""} onClick={() => setScope("PERSONAL")}><Lock size={12} /> Personal</button>
+          <button type="button" className={scope === "BUSINESS" ? "on" : ""} onClick={() => setScope("BUSINESS")}><Briefcase size={12} /> Business</button>
+        </div>
+      ) : <span className="pill"><Briefcase size={12} /> Business</span>}
+      <input type="hidden" name="scope" value={scope} />
+      {scope === "PERSONAL" ? (
+        <span className="faint" style={{ fontSize: 12.5, marginTop: 6 }}>Only you can read and send from it. It cannot be shared, the assistant only uses it in your personal chats, and what you send is not written to the activity log.</span>
+      ) : (
+        <div style={{ marginTop: 8 }}>
+          <span className="faint" style={{ fontSize: 12.5 }}>Tick the colleagues who may read and send from this mailbox. Nobody else can open it. The owner always can. Change it any time.</span>
+          <div className="row wrap" style={{ marginTop: 6 }}>
+            {colleagues.length === 0 && <span className="faint" style={{ fontSize: 12.5 }}>No colleagues yet. Add them under Team, then come back to share.</span>}
+            {colleagues.map((c) => <label key={c.id} className="check"><input type="checkbox" name="member" value={c.id} defaultChecked={shared.includes(c.id)} /> {c.name}</label>)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export function AddMailboxForm({ colleagues }: { colleagues: Person[] }) {
   const [state, action, pending] = useActionState<MailState, FormData>(addMailAccount, undefined);
   const [preset, setPreset] = useState("20i");
   const [p, setP] = useState(PRESETS["20i"]);
@@ -31,6 +61,7 @@ export function AddMailboxForm() {
         <div className="field"><label>Outgoing server (SMTP)</label><input className="input" name="smtpHost" value={p.smtpHost} onChange={(e) => setP({ ...p, smtpHost: e.target.value })} /></div>
         <div className="field"><label>SMTP port</label><input className="input" name="smtpPort" type="number" value={p.smtpPort} onChange={(e) => setP({ ...p, smtpPort: Number(e.target.value) })} /></div>
         <div className="field full"><label>Username (leave empty to use the email address)</label><input className="input" name="username" defaultValue={v.username} key={"u" + (v.username ?? "")} /></div>
+        <AccessPicker scope="PERSONAL" shared={[]} colleagues={colleagues} />
       </div>
       <p className="faint" style={{ margin: 0 }}>{"{domain}"} is replaced with your email domain. The connection is tested before saving, and the password is stored encrypted on your server.</p>
       <div><button className="btn primary" disabled={pending}><PlugZap /> {pending ? "Testing connection..." : "Test and connect"}</button></div>
@@ -60,11 +91,15 @@ export function ComposeForm({ accountId, from, to = "", subject = "", body = "",
   );
 }
 
-export function MailboxSettings({ m }: { m: { id: string; email: string; label: string; signature: string | null; watch: boolean; lastCheckedAt: string | null; lastError: string | null } }) {
+export function MailboxSettings({ m, colleagues, canChangeScope }: {
+  m: { id: string; email: string; label: string; signature: string | null; watch: boolean; lastCheckedAt: string | null; lastError: string | null; scope: "PERSONAL" | "BUSINESS"; sharedWith: string[] };
+  colleagues: Person[]; canChangeScope: boolean;
+}) {
   const [state, action, pending] = useActionState<MailState, FormData>(updateMailbox, undefined);
   return (
     <form action={action} className="stack" style={{ gap: 10 }}>
       <input type="hidden" name="id" value={m.id} />
+      <AccessPicker scope={m.scope} shared={m.sharedWith} colleagues={colleagues} canChangeScope={canChangeScope} />
       <div className="field"><label>Name shown on sent mail</label><input className="input" name="label" defaultValue={m.label} /></div>
       <div className="field"><label>Email signature (added to every email sent from {m.email})</label>
         <textarea className="textarea" name="signature" defaultValue={m.signature ?? ""} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} /></div>

@@ -2,9 +2,9 @@ import "server-only";
 import { ImapFlow } from "imapflow";
 import nodemailer from "nodemailer";
 import { simpleParser } from "mailparser";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
-import type { MailAccount } from "@/db/schema";
+import type { MailAccount, User } from "@/db/schema";
 import { decrypt } from "./crypto";
 
 export const MAIL_PRESETS = {
@@ -14,13 +14,40 @@ export const MAIL_PRESETS = {
   custom: { label: "Other", imapHost: "", imapPort: 993, smtpHost: "", smtpPort: 465 },
 } as const;
 
-export async function myMailAccounts(userId: string) {
-  return db.select().from(t.mailAccounts).where(eq(t.mailAccounts.userId, userId)).orderBy(t.mailAccounts.createdAt);
+type Who = Pick<User, "id" | "role">;
+
+/**
+ * Who can open a mailbox. Personal: only the person who connected it. Business: that person,
+ * the owner, and the colleagues it has been shared with.
+ */
+export function canUseMailbox(user: Who, a: Pick<MailAccount, "userId" | "scope" | "sharedWith">) {
+  if (a.userId === user.id) return true;
+  if (a.scope === "PERSONAL") return false;
+  return user.role === "OWNER" || a.sharedWith.includes(user.id);
+}
+const visibleTo = (user: Who) => or(
+  eq(t.mailAccounts.userId, user.id),
+  and(eq(t.mailAccounts.scope, "BUSINESS"), user.role === "OWNER" ? undefined : sql`${user.id} = any(${t.mailAccounts.sharedWith})`),
+)!;
+
+/** Every mailbox this person may open. businessOnly leaves personal mailboxes out (used in business chats). */
+export async function myMailAccounts(user: Who, businessOnly = false) {
+  return db.select().from(t.mailAccounts).where(businessOnly ? and(visibleTo(user), eq(t.mailAccounts.scope, "BUSINESS")) : visibleTo(user)).orderBy(t.mailAccounts.createdAt);
 }
 
-export async function mailAccountFor(userId: string, id: string) {
-  const [a] = await db.select().from(t.mailAccounts).where(and(eq(t.mailAccounts.id, id), eq(t.mailAccounts.userId, userId)));
-  return a ?? null;
+export async function mailAccountFor(user: Who, id: string) {
+  const [a] = await db.select().from(t.mailAccounts).where(eq(t.mailAccounts.id, id));
+  return a && canUseMailbox(user, a) ? a : null;
+}
+
+/**
+ * Which Approvals items a person may see. Incoming email is only shown to people who can open the mailbox
+ * it arrived in; everything else (website leads, invoices, follow ups, outreach) is shown to anyone with Approvals.
+ */
+export async function queueVisibleTo(user: Who) {
+  const ids = (await myMailAccounts(user)).map((a) => a.id);
+  const q = t.queueItems;
+  return or(ne(q.source, "email"), isNull(q.mailAccountId), ids.length ? inArray(q.mailAccountId, ids) : sql`false`)!;
 }
 
 function imap(a: Pick<MailAccount, "imapHost" | "imapPort" | "username" | "passwordEnc">, password?: string) {

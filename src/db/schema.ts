@@ -219,6 +219,9 @@ export const mailAccounts = pgTable("mail_accounts", {
   imapPort: integer("imap_port").default(993).notNull(),
   smtpHost: text("smtp_host").notNull(),
   smtpPort: integer("smtp_port").default(465).notNull(),
+  // PERSONAL: only the person who connected it, never shared. BUSINESS: that person, the owner, and the colleagues listed in sharedWith
+  scope: scopeEnum("scope").default("PERSONAL").notNull(),
+  sharedWith: text("shared_with").array().default([]).notNull(),
   // added to the end of every email sent from this mailbox
   signature: text("signature"),
   // the inbox agent reads new mail from watched mailboxes
