@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square, Crown, User } from "lucide-react";
+import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square, Crown, User, AudioLines, PhoneOff } from "lucide-react";
 
 type Msg = { id: string; role: string; content: string; createdAt?: string | Date | null; authorId?: string | null; authorName?: string | null; authorRole?: string | null; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
 type ProviderOpt = { id: string; provider: string; model: string; label: string; free: boolean };
@@ -21,11 +21,21 @@ function render(text: string) {
   );
 }
 
-type SR = { start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }>> }) => void) | null; onend: (() => void) | null; continuous: boolean; interimResults: boolean; lang: string };
+type SREvent = { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> };
+type SR = { start(): void; stop(): void; abort(): void; onresult: ((e: SREvent) => void) | null; onerror: ((e: { error: string }) => void) | null; onend: (() => void) | null; continuous: boolean; interimResults: boolean; lang: string };
 
-export function ChatView({ conversationId, initial, scope, providers, defaultProvider, forcedLocal, readOnly, userName, me, multi }: {
+const MIC_HELP: Record<string, string> = {
+  "not-allowed": "The microphone is blocked for this page. Click the icon at the left of the address bar, set Microphone to Allow, then reload.",
+  "service-not-allowed": "This browser does not allow voice typing here. Open Pearl OS in Google Chrome or Safari.",
+  "audio-capture": "No microphone was found. Plug one in or check your sound input settings.",
+  network: "The browser could not reach its speech service. Voice typing works in Google Chrome, Edge and Safari; it does not work in Brave, Arc, Firefox or the Claude app's built in browser. Check you are online too.",
+  "language-not-supported": "This browser does not support English voice typing.",
+};
+
+export function ChatView({ conversationId, initial, scope, providers, defaultProvider, forcedLocal, readOnly, userName, me, multi, autoTalk }: {
   conversationId: string; initial: Msg[]; scope: "PERSONAL" | "BUSINESS"; providers: ProviderOpt[]; defaultProvider: string; forcedLocal: boolean; readOnly?: boolean; userName: string;
   me: { id: string; name: string; role: string }; multi: boolean; // multi: more than one person can write here, so show names
+  autoTalk?: boolean; // opened from the Talk button: start the voice chat straight away
 }) {
   const [msgs, setMsgs] = useState<Msg[]>(initial);
   const router = useRouter();
@@ -42,6 +52,9 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   const [listening, setListening] = useState(false);
   const [speak, setSpeak] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [live, setLive] = useState(false); // hands free: listen, answer out loud, listen again
+  const [heard, setHeard] = useState(""); // words as they are recognised
+  const liveRef = useRef(false), busyRef = useRef(false), quietRef = useRef(0), voicedRef = useRef(false);
   const recRef = useRef<SR | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -82,32 +95,48 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   const last = msgs[msgs.length - 1];
   const othersWaiting = !busy && last?.role === "user" && last.authorId && last.authorId !== me.id && last.createdAt && Date.now() - new Date(last.createdAt).getTime() < 4 * 60_000;
 
-  async function say(content: string) {
-    if (!speak) return;
-    const plain = content.replace(/```[\s\S]*?```/g, "").replace(/[*#`]/g, "").slice(0, 1500);
+  /** Reads a reply out loud. Uses Fish Audio when connected, otherwise the browser's own voice. Calls done when finished. */
+  async function say(content: string, force = false, done?: () => void) {
+    if (!speak && !force) { done?.(); return; }
+    const plain = content.replace(/```[\s\S]*?```/g, " code block. ").replace(/https?:\/\/\S+/g, " link ").replace(/[*#`_>|]/g, "").replace(/\s+/g, " ").trim().slice(0, 1500);
+    if (!plain) { done?.(); return; }
+    const finish = () => { setSpeaking(false); done?.(); };
     setSpeaking(true);
     try {
       const r = await fetch("/api/tts", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text: plain }) });
       if (r.status === 200) {
         const url = URL.createObjectURL(await r.blob());
         const a = new Audio(url); audioRef.current = a;
-        a.onended = () => setSpeaking(false);
+        a.onended = () => { URL.revokeObjectURL(url); finish(); };
+        a.onerror = finish;
         await a.play();
         return;
       }
-    } catch {}
-    const u = new SpeechSynthesisUtterance(plain);
-    u.onend = () => setSpeaking(false);
-    speechSynthesis.speak(u);
+    } catch { /* fall back to the browser voice */ }
+    if (!("speechSynthesis" in window)) { finish(); setError("This browser cannot read replies out loud."); return; }
+    // Chrome cuts long speech off after about 15 seconds, so speak one sentence at a time
+    const parts = plain.match(/[^.!?]+[.!?]*\s*/g)?.reduce<string[]>((acc, p) => { if (acc.length && (acc[acc.length - 1] + p).length < 180) acc[acc.length - 1] += p; else acc.push(p); return acc; }, []) ?? [plain];
+    const voices = speechSynthesis.getVoices();
+    const voice = voices.find((v) => v.lang === "en-GB" && /Google|Daniel|Serena|Kate/i.test(v.name)) ?? voices.find((v) => v.lang === "en-GB") ?? voices.find((v) => v.lang.startsWith("en"));
+    speechSynthesis.cancel();
+    parts.forEach((p, i) => {
+      const u = new SpeechSynthesisUtterance(p);
+      if (voice) u.voice = voice;
+      u.lang = voice?.lang ?? "en-GB";
+      if (i === parts.length - 1) { u.onend = finish; u.onerror = finish; }
+      speechSynthesis.speak(u);
+    });
   }
 
   function stopSpeaking() {
-    audioRef.current?.pause(); speechSynthesis.cancel(); setSpeaking(false);
+    audioRef.current?.pause(); if ("speechSynthesis" in window) speechSynthesis.cancel(); setSpeaking(false);
   }
 
-  async function send(content?: string) {
+  async function send(content?: string, byVoice = false) {
     const body = (content ?? text).trim();
-    if (!body || busy) return;
+    if (!body || busyRef.current) return;
+    voicedRef.current = byVoice;
+    busyRef.current = true;
     setText(""); setError(""); setBusy(true);
     setMsgs((m) => [...m, { id: "tmp" + Date.now(), role: "user", content: body, authorId: me.id, authorName: me.name, authorRole: me.role }]);
     try {
@@ -116,28 +145,71 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
       if (!r.ok) throw new Error(j.error || "Request failed");
       setMsgs((m) => (m.some((x) => x.id === j.message.id) ? m : [...m, j.message]));
       if (j.message.notice) setError(j.message.notice);
-      if (!j.message.content.startsWith("No answer: ")) say(j.message.content);
+      // a question asked by voice is answered by voice; in hands free mode the microphone opens again afterwards
+      const again = () => { if (liveRef.current) listenRef.current(); };
+      if (j.message.content.startsWith("No answer: ")) { if (voicedRef.current) say("Sorry, I could not get an answer. " + j.message.content.slice(11), true, again); }
+      else say(j.message.content, voicedRef.current, again);
       router.refresh(); // updates the chat title in the list on the left
     } catch (e) {
       setError((e as Error).message);
+      if (liveRef.current) endLive();
     } finally {
+      busyRef.current = false;
       setBusy(false);
     }
   }
 
-  function toggleMic() {
+  /** Opens the microphone for one question. In hands free mode it is called again after every answer. */
+  function listen() {
     const W = window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR };
     const Ctor = W.SpeechRecognition || W.webkitSpeechRecognition;
-    if (!Ctor) { setError("Voice input needs Chrome, Edge or Safari."); return; }
-    if (listening) { recRef.current?.stop(); return; }
+    if (!Ctor) { setError("Voice typing is not available in this browser. Open Pearl OS in Google Chrome, Edge or Safari."); endLive(); return; }
+    if (!window.isSecureContext) { setError("The microphone only works on https or on localhost. Open Pearl OS through its https address."); endLive(); return; }
+    recRef.current?.abort();
+    stopSpeaking();
     const rec = new Ctor();
-    rec.lang = "en-GB"; rec.continuous = false; rec.interimResults = false;
-    rec.onresult = (e) => { const said = e.results[0][0].transcript; send(said); };
-    rec.onend = () => setListening(false);
-    recRef.current = rec; rec.start(); setListening(true);
+    let finalText = "", failed = "";
+    rec.lang = "en-GB"; rec.continuous = false; rec.interimResults = true;
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) { if (e.results[i].isFinal) finalText += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
+      setHeard((finalText + " " + interim).trim());
+    };
+    rec.onerror = (e) => { failed = e.error; };
+    rec.onend = () => {
+      setListening(false); setHeard("");
+      if (recRef.current !== rec) return; // replaced by a newer one
+      const said = finalText.trim();
+      if (said) { quietRef.current = 0; sendRef.current(said, true); return; }
+      if (failed && failed !== "no-speech" && failed !== "aborted") { setError(MIC_HELP[failed] ?? `Voice typing stopped: ${failed}`); endLive(); return; }
+      // nothing said: in hands free mode keep waiting for a while, then stop so the microphone is not left open
+      if (liveRef.current && failed !== "aborted") { if (++quietRef.current < 4) listenRef.current(); else endLive(); }
+    };
+    recRef.current = rec;
+    try { rec.start(); setListening(true); setError(""); } catch { setError("The microphone could not start. Reload the page and try again."); endLive(); }
   }
 
-  const state = busy ? "thinking" : speaking ? "speaking" : listening ? "" : "idle";
+  function toggleMic() {
+    if (listening) { recRef.current?.stop(); return; }
+    listen();
+  }
+
+  // hands free mode runs across many renders; always call the newest versions so a model switch mid conversation is respected
+  const sendRef = useRef(send), listenRef = useRef(listen);
+  sendRef.current = send; listenRef.current = listen;
+
+  function startLive() { liveRef.current = true; quietRef.current = 0; setLive(true); listen(); }
+  function endLive() { liveRef.current = false; setLive(false); const r = recRef.current; recRef.current = null; r?.abort(); setListening(false); setHeard(""); }
+  useEffect(() => {
+    if (!autoTalk) return;
+    router.replace(`/chat/${conversationId}`); // so a reload does not open the microphone again
+    const t = setTimeout(() => startLive(), 300);
+    return () => clearTimeout(t);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  // stop the microphone and any speech when leaving the chat
+  useEffect(() => () => { liveRef.current = false; recRef.current?.abort(); if ("speechSynthesis" in window) speechSynthesis.cancel(); audioRef.current?.pause(); }, []);
+
+  const state = busy ? "thinking" : speaking ? "speaking" : listening ? "listening" : "idle";
   const isLocal = provider === "ollama";
 
   return (
@@ -146,12 +218,15 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
         <div className="live-banner">
           <div className={`orb ${state}`} />
           <div style={{ flex: 1 }}>
-            <div className="eyebrow">{busy ? "Thinking" : speaking ? "Speaking" : listening ? "Listening" : "Ready"}</div>
-            <div style={{ fontSize: 18, fontWeight: 300, margin: "4px 0 10px" }}>{busy ? "Working on it." : listening ? "Listening. Just talk." : `How can I help, ${userName.split(" ")[0]}?`}</div>
+            <div className="eyebrow">{live && <span className="live-dot" />}{busy ? "Thinking" : speaking ? "Speaking" : listening ? "Listening" : live ? "Hands free" : "Ready"}</div>
+            <div style={{ fontSize: 18, fontWeight: 300, margin: "4px 0 10px" }}>{busy ? "Working on it." : listening ? (heard || "Listening. Just talk.") : speaking ? "Answering out loud." : `How can I help, ${userName.split(" ")[0]}?`}</div>
             <div className="row wrap" style={{ gap: 6 }}>
-              <button className="btn sm" onClick={toggleMic}>{listening ? <MicOff /> : <Mic />} {listening ? "Stop" : "Mic"}</button>
-              <button className="btn sm" onClick={() => { const v = !speak; setSpeak(v); try { localStorage.setItem("pearl_speak", v ? "1" : "0"); } catch {} if (!v) stopSpeaking(); }}>{speak ? <Volume2 /> : <VolumeX />} Sound {speak ? "on" : "off"}</button>
-              {speaking && <button className="btn sm" onClick={stopSpeaking}><Square /> Stop voice</button>}
+              {live
+                ? <button className="btn sm danger" onClick={() => { endLive(); stopSpeaking(); }}><PhoneOff /> End voice chat</button>
+                : <button className="btn sm primary" onClick={startLive} disabled={busy} title="Talk back and forth without touching the keyboard"><AudioLines /> Start voice chat</button>}
+              {!live && <button className="btn sm" onClick={toggleMic} title="Speak one question">{listening ? <MicOff /> : <Mic />} {listening ? "Stop" : "Mic"}</button>}
+              {!live && <button className="btn sm" title="Read typed replies out loud too" onClick={() => { const v = !speak; setSpeak(v); try { localStorage.setItem("pearl_speak", v ? "1" : "0"); } catch {} if (!v) stopSpeaking(); }}>{speak ? <Volume2 /> : <VolumeX />} Sound {speak ? "on" : "off"}</button>}
+              {speaking && <button className="btn sm" onClick={() => { stopSpeaking(); if (liveRef.current) listen(); }}><Square /> {live ? "Skip" : "Stop voice"}</button>}
             </div>
           </div>
           <div className="stack" style={{ gap: 6, minWidth: 190 }}>

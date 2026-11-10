@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
+import { redirect } from "next/navigation";
 import { MessageSquare } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
@@ -9,9 +10,16 @@ import { ago } from "@/lib/format";
 import { newConversation } from "@/actions/chat";
 import { Act } from "@/components/Act";
 
-export default async function ChatHome({ searchParams }: { searchParams: Promise<{ member?: string }> }) {
+export default async function ChatHome({ searchParams }: { searchParams: Promise<{ member?: string; talk?: string }> }) {
   const user = await requireUser("ai");
-  const { member } = await searchParams;
+  const { member, talk } = await searchParams;
+  if (talk === "1") {
+    // the Talk button: carry on in the most recent own business chat, or start one, with the microphone open
+    const [latest] = await db.select({ id: t.conversations.id }).from(t.conversations)
+      .where(and(eq(t.conversations.userId, user.id), eq(t.conversations.scope, "BUSINESS"))).orderBy(desc(t.conversations.updatedAt)).limit(1);
+    const id = latest?.id ?? (await db.insert(t.conversations).values({ userId: user.id, scope: "BUSINESS" }).returning())[0].id;
+    redirect(`/chat/${id}?talk=1`);
+  }
   const { convs, shared, team } = await chatShared(user);
   const viewing = member && user.role === "OWNER" ? (await db.select().from(t.users).where(eq(t.users.id, member)))[0] : null;
   const theirs = viewing ? await memberChats(viewing.id) : [];

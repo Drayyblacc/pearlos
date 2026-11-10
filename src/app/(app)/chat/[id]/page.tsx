@@ -10,9 +10,10 @@ import { ChatView } from "@/components/ChatView";
 import { logActivity } from "@/lib/log";
 import { setChatSharing } from "@/actions/chat";
 
-export default async function ChatPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ChatPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ talk?: string }> }) {
   const user = await requireUser("ai");
   const { id } = await params;
+  const { talk } = await searchParams;
   const [conv] = await db.select({ c: t.conversations, owner: t.users.name, ownerRole: t.users.role }).from(t.conversations)
     .innerJoin(t.users, eq(t.users.id, t.conversations.userId)).where(eq(t.conversations.id, id));
   // personal chats: only the person who started them; business chats: them, the owner, and anyone it is shared with
@@ -68,7 +69,7 @@ export default async function ChatPage({ params }: { params: Promise<{ id: strin
         </div>
         <ChatView key={id} conversationId={id} initial={msgs} scope={conv.c.scope} providers={providers}
           defaultProvider={s.ai.defaultProvider} forcedLocal={forced} userName={user.name}
-          me={{ id: user.id, name: user.name, role: user.role }} multi={multi} />
+          me={{ id: user.id, name: user.name, role: user.role }} multi={multi} autoTalk={talk === "1"} />
       </div>
     </div>
   );

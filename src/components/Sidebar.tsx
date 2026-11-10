@@ -3,8 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, FolderKanban, CheckSquare, Receipt, MessageSquare, Brain, Inbox, CalendarDays,
-  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse,
-} from "lucide-react";
+  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse, AudioLines } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
 
 const ICONS = {
@@ -47,7 +46,7 @@ export function Sidebar({
       <div className="orb-card">
         <div className="orb idle" />
         <div style={{ fontSize: 12 }}><span className="live-dot" />Assistant ready</div>
-        <Link href="/chat" className="btn sm" style={{ marginTop: 10 }}><MessageSquare /> Talk</Link>
+        <Link href="/chat?talk=1" className="btn sm" style={{ marginTop: 10 }} title="Open a voice chat with the assistant"><AudioLines /> Talk</Link>
       </div>
       {section("Tools", tools)}
       {section("Control", admin)}
