@@ -9,6 +9,7 @@ import { ResetPasswordForm } from "@/components/TeamForms";
 import { MODULES } from "@/lib/permissions";
 const MODS = Object.entries(MODULES) as [string, string][];
 import { updateMember, setActive, signOutEverywhere, deleteMember } from "@/actions/team";
+import { resetTwoStep } from "@/actions/twostep";
 import { ago, dateTime } from "@/lib/format";
 import { Act } from "@/components/Act";
 import { spendSummary } from "@/lib/usage";
@@ -74,6 +75,7 @@ export default async function Member({ params }: { params: Promise<{ id: string 
             <div className="row wrap" style={{ marginBottom: 12 }}>
               <Act action={setActive} fields={{ id: u.id, active: u.active ? "0" : "1" }} className={`btn ${u.active ? "danger" : ""}`}>{u.active ? "Suspend account" : "Reactivate"}</Act>
               <form action={signOutEverywhere}><input type="hidden" name="id" value={u.id} /><button className="btn">Sign out all devices</button></form>
+              {u.totpEnabled && actor.role === "OWNER" && u.id !== actor.id && <form action={resetTwoStep}><input type="hidden" name="id" value={u.id} /><button className="btn" title="For a colleague who lost their phone. They can then sign in with their password and set it up again.">Clear two step sign in</button></form>}
               {actor.role === "OWNER" && <form action={deleteMember}><input type="hidden" name="id" value={u.id} /><button className="btn danger">Delete account</button></form>}
             </div>
             <ResetPasswordForm id={u.id} />

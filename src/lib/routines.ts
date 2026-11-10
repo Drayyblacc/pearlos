@@ -48,7 +48,7 @@ export const ROUTINES: Def[] = [
   },
   {
     key: "morning_brief", name: "Morning brief", atTime: "07:30",
-    description: "Sends you today's tasks, replies waiting for approval and money owed, to every alert channel.",
+    description: "One message each morning: sites down, what went wrong overnight, maintenance waiting for approval, updates due, domains and certificates expiring, today's tasks, replies waiting and money owed.",
     run: async () => { const text = await morningBrief(); await notify("Good morning: your day in Pearl OS", text); return "Sent"; },
   },
   {
@@ -110,6 +110,38 @@ export const ROUTINES: Def[] = [
 
 /* ---------------- reports ---------------- */
 
+/** The websites part of the morning brief: what is down, what went wrong since yesterday, what is waiting for approval, what expires soon. */
+async function sitesBrief() {
+  const lines: string[] = [];
+  const mons = await db.select().from(t.monitors).where(eq(t.monitors.enabled, true));
+  if (!mons.length) return "No websites are being monitored yet.";
+  const down = mons.filter((m) => m.status === "down");
+  lines.push(down.length ? `DOWN NOW (${down.length}): ${down.map((m) => `${m.name}${m.downSince ? ` since ${m.downSince.toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : ""}`).join("; ")}` : `All ${mons.length} monitored websites are up.`);
+  const since = new Date(Date.now() - 24 * 3600_000);
+  const watched = new Set(mons.map((m) => m.id));
+  const inc = (await db.select().from(t.monitorIncidents).where(gte(t.monitorIncidents.startedAt, since))).filter((i) => watched.has(i.monitorId));
+  const name = (id: string) => mons.find((m) => m.id === id)?.name ?? "a site";
+  const outages = inc.filter((i) => i.kind === "down");
+  if (outages.length) lines.push(`Outages in the last 24 hours: ${outages.map((i) => `${name(i.monitorId)} (${i.endedAt ? `${Math.max(1, Math.round((i.endedAt.getTime() - i.startedAt.getTime()) / 60000))} min` : "still down"})`).join("; ")}`);
+  const serious = inc.filter((i) => i.kind !== "down" && i.severity === "critical");
+  if (serious.length) lines.push(`Serious findings in the last 24 hours:\n${serious.slice(0, 8).map((i) => `- ${name(i.monitorId)}: ${i.title}`).join("\n")}`);
+  const [open] = await db.select({ n: sql<number>`count(*) filter (where severity = 'critical' and kind <> 'down')::int`, attack: sql<number>`count(*) filter (where kind = 'attack')::int` }).from(t.monitorIncidents).where(sql`ended_at is null and monitor_id in (select id from monitors where enabled)`);
+  if (open.n || open.attack) lines.push(`Still open: ${open.n} serious problems${open.attack ? `, ${open.attack} sites with attack traffic in their logs` : ""}.`);
+  const [ch] = await db.select({ waiting: sql<number>`count(*) filter (where status = 'proposed')::int`, held: sql<number>`count(*) filter (where status = 'blocked')::int`, failed: sql<number>`count(*) filter (where status = 'failed' and finished_at > ${since.toISOString()}::timestamptz)::int`, done: sql<number>`count(*) filter (where status = 'done' and finished_at > ${since.toISOString()}::timestamptz)::int` }).from(t.siteChanges);
+  if (ch.waiting || ch.held || ch.failed || ch.done) lines.push(`Site maintenance: ${ch.waiting} changes waiting for your approval${ch.held ? `, ${ch.held} held back because no backup could be taken` : ""}${ch.done ? `, ${ch.done} completed in the last 24 hours` : ""}${ch.failed ? `, ${ch.failed} FAILED` : ""}.`);
+  const snaps = await db.select().from(t.siteSnapshots);
+  const due = snaps.reduce((a, x) => a + (x.data.wp?.latest ? 1 : 0) + x.data.plugins.filter((p) => p.to).length + x.data.themes.filter((p) => p.to).length, 0);
+  if (due) lines.push(`${due} WordPress, plugin and theme updates are due across ${snaps.filter((x) => x.data.wp).length} sites.`);
+  const ssl = mons.filter((m) => m.sslExpiresAt && m.sslExpiresAt.getTime() - Date.now() < 14 * 864e5);
+  if (ssl.length) lines.push(`SSL certificates expiring within 14 days: ${ssl.map((m) => m.name).join(", ")}`);
+  if (await getSecret("TWENTYI_API_KEY")) {
+    const doms = await listDomains().catch(() => []);
+    const soon = doms.filter((d) => d.expiry && d.expiry.getTime() - Date.now() < 30 * 864e5 && d.expiry.getTime() > Date.now() - 30 * 864e5).sort((a, b) => a.expiry!.getTime() - b.expiry!.getTime());
+    if (soon.length) lines.push(`Domains to renew:\n${soon.slice(0, 12).map((d) => `- ${d.name}: ${d.expiry!.getTime() < Date.now() ? "EXPIRED" : "expires"} ${d.expiry!.toLocaleDateString("en-GB", { day: "numeric", month: "short" })}`).join("\n")}`);
+  }
+  return lines.join("\n");
+}
+
 async function morningBrief() {
   const s = await getSettings();
   const today = new Date(); today.setHours(23, 59, 59);
@@ -119,6 +151,7 @@ async function morningBrief() {
   const [q] = await db.select({ n: sql<number>`count(*) filter (where status = 'drafted' and spam = false)::int`, high: sql<number>`count(*) filter (where status = 'drafted' and spam = false and urgency = 'high')::int` }).from(t.queueItems);
   const fin = await financeSummary();
   return [
+    await sitesBrief(),
     `${q.n} replies waiting for your approval${q.high ? ` (${q.high} urgent)` : ""}.`,
     tasks.length ? `Due today or overdue:\n${tasks.map((x) => `- ${x.title}${x.who ? ` (${x.who})` : ""}${x.priority === "high" ? " HIGH" : ""}`).join("\n")}` : "No tasks due today.",
     `Owed to you: ${money(fin.outstanding, s.currency)}${fin.overdueCount ? `, of which ${money(fin.overdue, s.currency)} overdue on ${fin.overdueCount} invoices` : ""}.`,
@@ -135,10 +168,10 @@ async function weeklyReport() {
     waiting: sql<number>`count(*) filter (where status = 'drafted' and spam = false)::int`,
   }).from(t.queueItems).where(gte(t.queueItems.createdAt, since));
   const [money7] = (await db.execute(sql`select
-    coalesce((select sum(amount) from payments where paid_at >= ${since}),0)::float as income,
-    coalesce((select sum(amount) from expenses where personal = false and spent_at >= ${since}),0)::float as spent,
-    (select count(*) from clients where created_at >= ${since})::int as new_clients,
-    (select count(*) from tasks where status = 'done' and updated_at >= ${since} and personal = false)::int as tasks_done`)) as unknown as { income: number; spent: number; new_clients: number; tasks_done: number }[];
+    coalesce((select sum(amount) from payments where paid_at >= ${since.toISOString()}::timestamptz),0)::float as income,
+    coalesce((select sum(amount) from expenses where personal = false and spent_at >= ${since.toISOString()}::timestamptz),0)::float as spent,
+    (select count(*) from clients where created_at >= ${since.toISOString()}::timestamptz)::int as new_clients,
+    (select count(*) from tasks where status = 'done' and updated_at >= ${since.toISOString()}::timestamptz and personal = false)::int as tasks_done`)) as unknown as { income: number; spent: number; new_clients: number; tasks_done: number }[];
   const fin = await financeSummary();
   return [
     `Enquiries: ${q.inbound} (${q.website} from the website). Replies sent: ${q.sent}. Still waiting: ${q.waiting}.`,

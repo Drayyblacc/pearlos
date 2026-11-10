@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { and, desc, eq, gt, sql } from "drizzle-orm";
-import { ArrowLeft, ShieldAlert, ShieldCheck, RefreshCw, ExternalLink, AlertTriangle, Info, Clock } from "lucide-react";
+import { FileText, ArrowLeft, ShieldAlert, ShieldCheck, RefreshCw, ExternalLink, AlertTriangle, Info, Clock } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { human } from "@/lib/monitoring";
@@ -52,6 +52,7 @@ export default async function MonitorPage({ params }: { params: Promise<{ id: st
       <div style={{ marginBottom: 12 }}><Link href="/monitors" className="btn ghost sm"><ArrowLeft /> All sites</Link></div>
       <PageHead eyebrow={row.client ? `Monitoring · ${row.client}` : "Monitoring"} title={m.name} sub={m.url}>
         {m.status === "up" ? <span className="pill green"><span className="dot" />up{m.lastMs ? ` · ${m.lastMs} ms` : ""}</span> : m.status === "down" ? <span className="pill red"><span className="dot" />down since {m.downSince ? stamp(m.downSince) : "?"}</span> : <span className="pill">waiting for first check</span>}
+        <a href={`/print/report/${m.id}`} target="_blank" rel="noreferrer" className="btn"><FileText /> Monthly report</a>
         <a href={m.url} target="_blank" rel="noreferrer" className="btn"><ExternalLink /> Open site</a>
         <form action={fullCheck}><input type="hidden" name="id" value={m.id} /><button className="btn primary"><RefreshCw /> Run full check now</button></form>
       </PageHead>

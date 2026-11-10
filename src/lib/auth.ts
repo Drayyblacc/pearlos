@@ -32,10 +32,20 @@ export async function clientInfo() {
   };
 }
 
-export async function login(email: string, password: string) {
+/** Checks the email and password only. Nobody is signed in by this. */
+export async function verifyLogin(email: string, password: string) {
   const [user] = await db.select().from(t.users).where(eq(t.users.email, email.toLowerCase().trim()));
   const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
-  if (!user || !user.active || !ok) return null;
+  return !user || !user.active || !ok ? null : user;
+}
+
+export async function login(email: string, password: string) {
+  const user = await verifyLogin(email, password);
+  return user ? startSession(user) : null;
+}
+
+/** Signs a person in. Call only after the password, and the second step if they use one, have been checked. */
+export async function startSession(user: typeof t.users.$inferSelect) {
   const info = await clientInfo();
   const expiresAt = new Date(Date.now() + DAYS * 864e5);
   const [s] = await db

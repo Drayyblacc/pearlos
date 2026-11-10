@@ -8,6 +8,7 @@ import { myMailAccounts } from "@/lib/mail";
 import { modelOptions } from "@/lib/chatdata";
 import { PageHead, Field } from "@/components/ui";
 import { OwnPasswordForm } from "@/components/TeamForms";
+import { TwoStep } from "@/components/TwoStep";
 
 export default async function SettingsPage() {
   const user = await requireUser("settings");
@@ -136,6 +137,7 @@ export default async function SettingsPage() {
         <div><button className="btn primary">Save settings</button></div>
       </form>
       <div className="card" style={{ marginTop: 16 }}><div className="card-head"><span className="h2">My password</span></div><OwnPasswordForm /></div>
+      <div className="card" style={{ marginTop: 16 }}><div className="card-head"><span className="h2">Two step sign in</span><span className="faint">a code from your phone as well as your password</span></div><TwoStep enabled={user.totpEnabled} backupLeft={user.totpBackup.length} /></div>
     </>
   );
 }

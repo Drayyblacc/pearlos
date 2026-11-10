@@ -1,6 +1,7 @@
 import { requireUser } from "@/lib/auth";
 import { PageHead, Status } from "@/components/ui";
 import { OwnPasswordForm } from "@/components/TeamForms";
+import { TwoStep } from "@/components/TwoStep";
 import { MODULES } from "@/lib/permissions";
 
 export default async function Account() {
@@ -15,6 +16,7 @@ export default async function Account() {
           <p className="faint" style={{ marginTop: 12 }}>Actions in this workspace are recorded in an activity log the owner can review.</p>
         </div>
       </div>
+      <div className="card" style={{ marginTop: 16 }}><div className="card-head"><span className="h2">Two step sign in</span><span className="faint">a code from your phone as well as your password</span></div><TwoStep enabled={user.totpEnabled} backupLeft={user.totpBackup.length} /></div>
     </>
   );
 }
