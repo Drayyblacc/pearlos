@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { Mic, MicOff, Volume2, VolumeX, Send, Lock, Cloud, Cpu, Square, Crown, User } from "lucide-react";
 
-type Msg = { id: string; role: string; content: string; authorId?: string | null; authorName?: string | null; authorRole?: string | null; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
+type Msg = { id: string; role: string; content: string; createdAt?: string | Date | null; authorId?: string | null; authorName?: string | null; authorRole?: string | null; provider?: string | null; model?: string | null; costUsd?: number | null; tokensIn?: number | null; tokensOut?: number | null };
 type ProviderOpt = { id: string; provider: string; model: string; label: string; free: boolean };
 
 /* minimal markdown: code blocks, bold, line breaks, bullets */
@@ -49,6 +49,39 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
   useEffect(() => { const el = listRef.current; if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" }); }, [msgs, busy]);
   useEffect(() => { try { setSpeak(localStorage.getItem("pearl_speak") === "1"); } catch {} }, []);
 
+  // business chats update live: check for messages from colleagues every few seconds while the tab is open
+  const msgsRef = useRef(msgs);
+  msgsRef.current = msgs;
+  useEffect(() => {
+    if (scope !== "BUSINESS") return;
+    let stop = false;
+    const tick = async () => {
+      if (stop || document.hidden) return;
+      const real = msgsRef.current.filter((m) => !m.id.startsWith("tmp") && m.createdAt);
+      const after = real.length ? new Date(real[real.length - 1].createdAt as string).toISOString() : new Date(0).toISOString();
+      try {
+        const r = await fetch(`/api/chat/messages?c=${conversationId}&after=${encodeURIComponent(after)}`, { cache: "no-store" });
+        if (!r.ok) return;
+        const { messages } = (await r.json()) as { messages: Msg[] };
+        if (!messages.length || stop) return;
+        setMsgs((cur) => {
+          const have = new Set(cur.map((m) => m.id));
+          const fresh = messages.filter((m) => !have.has(m.id));
+          if (!fresh.length) return cur;
+          // replace my own not yet confirmed message with the saved copy
+          const kept = cur.filter((m) => !(m.id.startsWith("tmp") && fresh.some((f) => f.role === "user" && f.authorId === m.authorId && f.content === m.content)));
+          return [...kept, ...fresh];
+        });
+      } catch { /* offline for a moment; try again next tick */ }
+    };
+    const timer = setInterval(tick, 3000);
+    return () => { stop = true; clearInterval(timer); };
+  }, [scope, conversationId]);
+
+  // someone else asked and the assistant is still working on it
+  const last = msgs[msgs.length - 1];
+  const othersWaiting = !busy && last?.role === "user" && last.authorId && last.authorId !== me.id && last.createdAt && Date.now() - new Date(last.createdAt).getTime() < 4 * 60_000;
+
   async function say(content: string) {
     if (!speak) return;
     const plain = content.replace(/```[\s\S]*?```/g, "").replace(/[*#`]/g, "").slice(0, 1500);
@@ -81,7 +114,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
       const r = await fetch("/api/chat", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ conversationId, text: body, provider: current?.provider, model: current?.model }) });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || "Request failed");
-      setMsgs((m) => [...m, j.message]);
+      setMsgs((m) => (m.some((x) => x.id === j.message.id) ? m : [...m, j.message]));
       if (j.message.notice) setError(j.message.notice);
       if (!j.message.content.startsWith("No answer: ")) say(j.message.content);
       router.refresh(); // updates the chat title in the list on the left
@@ -166,6 +199,7 @@ export function ChatView({ conversationId, initial, scope, providers, defaultPro
           </div>
         ))}
         {busy && <div className="msg assistant muted">Thinking...</div>}
+        {othersWaiting && <div className="msg assistant muted">Answering {last.authorRole === "OWNER" ? `${last.authorName} (owner)` : last.authorName ?? "a colleague"}...</div>}
         {error && <div className="flash">{error}</div>}
       </div>
 
