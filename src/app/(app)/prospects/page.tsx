@@ -60,7 +60,7 @@ export default async function Prospects({ searchParams }: { searchParams: Promis
                     {p.location && <span className="pill">{p.location}</span>}
                     <span className="faint" style={{ fontSize: 12 }}>found {ago(p.createdAt)} · &quot;{p.query}&quot;</span>
                   </div>
-                  {p.website && <a href={p.website} target="_blank" rel="noreferrer" className="muted" style={{ fontSize: 12.5 }}><Globe size={12} /> {p.website}</a>}
+                  {p.website && /^https?:\/\//i.test(p.website) && <a href={p.website} target="_blank" rel="noreferrer" className="muted" style={{ fontSize: 12.5 }}><Globe size={12} /> {p.website}</a>}
                   <p style={{ margin: "8px 0" }}>{p.reason}</p>
                   {weak.length > 0 && <div className="row wrap" style={{ gap: 5 }}>{weak.map((w) => <span key={w} className="pill amber">{w}</span>)}</div>}
                   {tab === "calls" && p.callScript && <pre style={{ whiteSpace: "pre-wrap", fontFamily: "inherit", background: "rgba(255,255,255,.03)", padding: 10, borderRadius: 10, marginTop: 10 }}>{p.callScript}</pre>}

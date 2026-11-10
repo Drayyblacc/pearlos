@@ -15,7 +15,7 @@ function readItems(fd: FormData) {
   const qty = fd.getAll("item_qty").map(Number);
   const price = fd.getAll("item_price").map(Number);
   return desc
-    .map((d, i) => ({ description: d.trim(), quantity: qty[i] || 1, unitPrice: price[i] || 0 }))
+    .map((d, i) => ({ description: d.trim().slice(0, 500), quantity: Number.isFinite(qty[i]) && qty[i] > 0 ? qty[i] : 1, unitPrice: Number.isFinite(price[i]) ? price[i] : 0 }))
     .filter((x) => x.description);
 }
 
@@ -23,7 +23,7 @@ export async function saveInvoice(fd: FormData) {
   const user = await requireUser("finance");
   const s = await getSettings();
   const id = str(fd.get("id"));
-  const kind = (str(fd.get("kind")) ?? "invoice") as "invoice" | "quote";
+  const kind: "invoice" | "quote" = fd.get("kind") === "quote" ? "quote" : "invoice";
   const data = {
     kind,
     clientId: str(fd.get("clientId")),
@@ -52,6 +52,7 @@ export async function saveInvoice(fd: FormData) {
 export async function setInvoiceStatus(fd: FormData) {
   const user = await requireUser("finance");
   const id = String(fd.get("id")), status = String(fd.get("status"));
+  if (!["draft", "sent", "part_paid", "paid", "void"].includes(status)) return;
   const [inv] = await db.update(t.invoices).set({ status }).where(eq(t.invoices.id, id)).returning();
   await logActivity({ userId: user.id, action: "update", entity: "invoice", entityId: id, summary: `${user.name} marked ${inv?.number} as ${status}` });
   revalidatePath(`/finance/invoices/${id}`);

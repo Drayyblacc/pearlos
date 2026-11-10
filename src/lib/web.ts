@@ -1,6 +1,5 @@
 import "server-only";
-import { lookup } from "dns/promises";
-import { isIP } from "net";
+import { assertPublic } from "./netguard";
 import { getSecret } from "./secrets";
 
 /** Firecrawl: a hosted reader that renders JavaScript and gets past most bot blocks. Optional. */
@@ -71,17 +70,6 @@ export async function webSearch(query: string, count = 8) {
     return list.map((x) => ({ title: x.title ?? x.url, url: x.url, snippet: x.description ?? "" }));
   }
   throw new Error("Web search is not connected. Add a Brave Search, Tavily or Firecrawl key in Settings, Connections.");
-}
-
-const PRIVATE = [/^127\./, /^10\./, /^192\.168\./, /^172\.(1[6-9]|2\d|3[01])\./, /^169\.254\./, /^0\./, /^::1$/, /^f[cd]/i, /^fe80/i];
-
-/** Reads a public web page as plain text. Addresses inside your own network are refused, so the AI cannot be steered into your router or server. */
-async function assertPublic(u: URL) {
-  if (!["http:", "https:"].includes(u.protocol)) throw new Error("Only http and https pages can be read");
-  const host = u.hostname.replace(/^\[|\]$/g, "");
-  const ip = isIP(host) ? host : (await lookup(host)).address;
-  // PEARL_ALLOW_PRIVATE_FETCH exists only for automated tests on a closed machine; never set it on a server
-  if (process.env.PEARL_ALLOW_PRIVATE_FETCH !== "1" && (host === "localhost" || PRIVATE.some((re) => re.test(ip)))) throw new Error("Private network addresses cannot be read");
 }
 
 type Mode = "auto" | "direct" | "firecrawl";

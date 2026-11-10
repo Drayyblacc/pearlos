@@ -9,7 +9,7 @@ export async function GET() {
   if (!user) return NextResponse.redirect(`${process.env.APP_URL}/login`);
   if (!(await googleConfigured())) return NextResponse.redirect(`${process.env.APP_URL}/inbox?error=google_not_configured`);
   const state = randomBytes(16).toString("hex");
-  (await cookies()).set("g_state", state, { httpOnly: true, sameSite: "lax", maxAge: 600, path: "/" });
+  (await cookies()).set("g_state", state, { httpOnly: true, sameSite: "lax", secure: !!process.env.APP_URL?.startsWith("https"), maxAge: 600, path: "/" });
   const url = (await oauthClient()).generateAuthUrl({ access_type: "offline", prompt: "consent", scope: GOOGLE_SCOPES, state });
   return NextResponse.redirect(url);
 }

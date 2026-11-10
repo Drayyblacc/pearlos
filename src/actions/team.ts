@@ -2,24 +2,24 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { randomBytes } from "crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { db, t } from "@/db";
-import { hashPassword, requireUser } from "@/lib/auth";
+import { checkPassword, currentSessionId, hashPassword, requireUser } from "@/lib/auth";
 import { canManageUser, MODULES } from "@/lib/permissions";
 import { logActivity } from "@/lib/log";
 import { str, toNum } from "@/lib/format";
 
 const tempPassword = () => randomBytes(9).toString("base64url");
 
-export type TeamState = { error?: string; created?: { email: string; password: string } } | undefined;
+export type TeamState = { error?: string; ok?: string; created?: { email: string; password: string } } | undefined;
 
 export async function inviteMember(_: TeamState, fd: FormData): Promise<TeamState> {
   const actor = await requireUser("team");
   const email = (str(fd.get("email")) ?? "").toLowerCase();
   const name = str(fd.get("name"));
-  let role = (str(fd.get("role")) ?? "MEMBER") as "ADMIN" | "MEMBER";
-  if (actor.role !== "OWNER") role = "MEMBER";
-  if (!name || !email.includes("@")) return { error: "Name and valid email required." };
+  // only the owner can make an admin, and nobody can create a second owner
+  const role: "ADMIN" | "MEMBER" = actor.role === "OWNER" && fd.get("role") === "ADMIN" ? "ADMIN" : "MEMBER";
+  if (!name || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) return { error: "Name and valid email required." };
   const [exists] = await db.select().from(t.users).where(eq(t.users.email, email));
   if (exists) return { error: "That email already has an account." };
   const password = tempPassword();
@@ -33,7 +33,8 @@ export async function inviteMember(_: TeamState, fd: FormData): Promise<TeamStat
 async function target(id: string) {
   const actor = await requireUser("team");
   const [u] = await db.select().from(t.users).where(eq(t.users.id, id));
-  if (!u || !canManageUser(actor, u) || u.id === actor.id) throw new Error("You cannot manage this account.");
+  // nobody manages themselves here, and the owner account can never be suspended, reset or deleted by someone else
+  if (!u || !canManageUser(actor, u) || u.id === actor.id || u.role === "OWNER") throw new Error("You cannot manage this account.");
   return { actor, u };
 }
 
@@ -41,8 +42,8 @@ export async function updateMember(fd: FormData) {
   const { actor, u } = await target(String(fd.get("id")));
   const modules = Object.keys(MODULES).filter((m) => fd.get(`mod_${m}`) === "on");
   const aiProviders = ["ollama", "anthropic", "openrouter"].filter((p) => fd.get(`prov_${p}`) === "on");
-  let role = (str(fd.get("role")) ?? u.role) as "ADMIN" | "MEMBER";
-  if (actor.role !== "OWNER") role = "MEMBER";
+  if (u.role === "OWNER") throw new Error("The owner account cannot be changed here.");
+  const role: "ADMIN" | "MEMBER" = actor.role !== "OWNER" ? "MEMBER" : fd.get("role") === "ADMIN" ? "ADMIN" : fd.get("role") === "MEMBER" ? "MEMBER" : (u.role as "ADMIN" | "MEMBER");
   // free: monthly 0. limits: any mix of day, week and month (empty box = no limit for that period). unlimited: all empty
   const mode = str(fd.get("ai_mode")) ?? "unlimited";
   const lim = (k: string) => { const n = toNum(fd.get(k)); return n != null && n > 0 ? n : null; };
@@ -91,8 +92,17 @@ export async function deleteMember(fd: FormData) {
 export async function changeOwnPassword(_: TeamState, fd: FormData): Promise<TeamState> {
   const user = await requireUser();
   const pw = String(fd.get("password") ?? "");
+  // someone at an unlocked screen must not be able to take the account over
+  if (!(await checkPassword(user, String(fd.get("current") ?? "")))) {
+    await logActivity({ userId: user.id, action: "update", entity: "user", entityId: user.id, summary: `${user.name} tried to change their password with a wrong current password` });
+    return { error: "Your current password is not right." };
+  }
   if (pw.length < 10) return { error: "Use at least 10 characters." };
+  if (pw.length > 200) return { error: "That password is too long." };
   await db.update(t.users).set({ passwordHash: await hashPassword(pw) }).where(eq(t.users.id, user.id));
+  // every other device is signed out; this one stays in
+  const sid = await currentSessionId();
+  await db.update(t.sessions).set({ revoked: true }).where(and(eq(t.sessions.userId, user.id), eq(t.sessions.revoked, false), sid ? ne(t.sessions.id, sid) : undefined));
   await logActivity({ userId: user.id, action: "update", entity: "user", entityId: user.id, summary: `${user.name} changed their password` });
-  return { error: undefined, created: undefined };
+  return { ok: "Password changed. Other devices have been signed out." };
 }

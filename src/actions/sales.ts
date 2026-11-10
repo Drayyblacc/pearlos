@@ -24,7 +24,7 @@ export async function addDeal(fd: FormData) {
   }
   const [d] = await db.insert(t.deals).values({
     clientId, title: str(fd.get("title")) ?? "New deal", value: toNum(fd.get("value")), source: "manual", ownerId: user.id,
-    stage: (str(fd.get("stage")) ?? "lead") as string, followUpDays: toNum(fd.get("followUpDays")) ?? 3,
+    stage: (STAGES as readonly string[]).includes(String(fd.get("stage"))) ? String(fd.get("stage")) : "lead", followUpDays: toNum(fd.get("followUpDays")) ?? 3,
   }).returning();
   await logActivity({ userId: user.id, action: "create", entity: "deal", entityId: d.id, summary: `${user.name} added the deal ${d.title}` });
   revalidatePath("/pipeline");

@@ -11,7 +11,8 @@ export async function GET(req: Request) {
   if (sp.get("entity")) conds.push(eq(t.activityLog.entity, sp.get("entity")!));
   const rows = await db.select({ l: t.activityLog, name: t.users.name }).from(t.activityLog).leftJoin(t.users, eq(t.users.id, t.activityLog.userId))
     .where(conds.length ? and(...conds) : undefined).orderBy(desc(t.activityLog.createdAt)).limit(50000);
-  const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  // a cell starting with = + - or @ would run as a formula when the file is opened in Excel; a leading quote makes it plain text
+  const esc = (v: unknown) => { const x = String(v ?? ""); return `"${(/^[=+\-@\t\r]/.test(x) ? `'${x}` : x).replace(/"/g, '""')}"`; };
   const csv = ["time,actor_type,person,action,area,summary,ip", ...rows.map(({ l, name }) => [l.createdAt.toISOString(), l.actorType, name, l.action, l.entity, l.summary, l.ip].map(esc).join(","))].join("\n");
-  return new Response(csv, { headers: { "content-type": "text/csv", "content-disposition": `attachment; filename="activity_${new Date().toISOString().slice(0, 10)}.csv"` } });
+  return new Response(csv, { headers: { "content-type": "text/csv; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-disposition": `attachment; filename="activity_${new Date().toISOString().slice(0, 10)}.csv"` } });
 }

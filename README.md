@@ -127,3 +127,14 @@ After changing `src/db/schema.ts`, run `npm run db:generate` and commit the new 
 ## Changing the name
 
 Set `APP_NAME` and `NEXT_PUBLIC_APP_NAME` in `.env` and rebuild.
+
+## Security notes
+
+- `SESSION_SECRET` must be at least 32 random characters or the app refuses to start. It signs sign ins and encrypts saved API keys, mailbox passwords and Google tokens. Keep a copy: if it changes, those must be entered again.
+- Run it behind HTTPS (the included Caddy setup does this). Only ports 80 and 443 are open; the database is not reachable from outside.
+- Sign in locks an email for 15 minutes after 8 wrong passwords, and an address after 30.
+- Changing your password needs the current one and signs out your other devices.
+- Addresses a person or the assistant can choose (web pages, monitors, mail servers) must be on the public internet, so the app cannot be used to reach the server's own network.
+- In a chat other people can read, the assistant cannot use one person's mailbox or search their other chats, and only uses the areas everyone in the chat may open.
+- Never set `PEARL_ALLOW_PRIVATE_FETCH` or `PEARL_SEARCH_BASE` on a server. They exist for automated tests only.
+- Known limits: no two step sign in yet; anyone with the Approvals area can read every message the inbox agent collected, from every watched mailbox.

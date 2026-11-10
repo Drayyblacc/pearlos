@@ -2,21 +2,28 @@
 import { redirect } from "next/navigation";
 import { and, eq, gt, sql } from "drizzle-orm";
 import { db, t } from "@/db";
-import { currentUser, hashPassword, login, logout } from "@/lib/auth";
+import { clientInfo, currentUser, hashPassword, login, logout } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { getSettings, saveSettings } from "@/lib/settings";
 
 export type FormState = { error?: string; ok?: string } | undefined;
 
 export async function loginAction(_: FormState, fd: FormData): Promise<FormState> {
-  const email = String(fd.get("email") ?? "").toLowerCase().trim();
+  const email = String(fd.get("email") ?? "").toLowerCase().trim().slice(0, 254);
   // lock an email out for 15 minutes after 8 failed attempts
   const [fails] = await db.select({ n: sql<number>`count(*)::int` }).from(t.activityLog).where(and(
     eq(t.activityLog.action, "login_failed"), eq(t.activityLog.entityId, email), gt(t.activityLog.createdAt, sql`now() - interval '15 minutes'`)));
   if (fails.n >= 8) return { error: "Too many attempts. Try again in 15 minutes." };
+  // and stop one address from guessing across many emails
+  const { ip } = await clientInfo();
+  if (ip) {
+    const [byIp] = await db.select({ n: sql<number>`count(*)::int` }).from(t.activityLog).where(and(
+      eq(t.activityLog.action, "login_failed"), eq(t.activityLog.ip, ip), gt(t.activityLog.createdAt, sql`now() - interval '15 minutes'`)));
+    if (byIp.n >= 30) return { error: "Too many attempts. Try again in 15 minutes." };
+  }
   const user = await login(email, String(fd.get("password") ?? ""));
   if (!user) {
-    await logActivity({ action: "login_failed", entity: "auth", entityId: email, summary: `Failed login attempt for ${email}`, actorType: "SYSTEM" });
+    await logActivity({ action: "login_failed", entity: "auth", entityId: email, summary: `Failed login attempt for ${email.slice(0, 120)}`, actorType: "SYSTEM" });
     return { error: "Wrong email or password." };
   }
   await logActivity({ userId: user.id, action: "login", entity: "auth", summary: `${user.name} signed in` });

@@ -18,7 +18,7 @@ export async function saveClient(fd: FormData) {
     email: str(fd.get("email")),
     phone: str(fd.get("phone")),
     address: str(fd.get("address")),
-    status: str(fd.get("status")) ?? "active",
+    status: ["lead", "active", "past"].includes(String(fd.get("status"))) ? String(fd.get("status")) : "active",
     notes: str(fd.get("notes")),
   };
   if (id) {
@@ -83,7 +83,7 @@ export async function createTask(fd: FormData) {
     // a personal task always belongs to its creator and never sits in a business project
     projectId: personal ? null : str(fd.get("projectId")),
     assigneeId: personal ? user.id : str(fd.get("assigneeId")) ?? user.id,
-    priority: str(fd.get("priority")) ?? "normal",
+    priority: ["low", "normal", "high"].includes(String(fd.get("priority"))) ? String(fd.get("priority")) : "normal",
     dueDate: toDate(fd.get("dueDate")),
     creatorId: user.id,
   }).returning();
@@ -94,6 +94,7 @@ export async function createTask(fd: FormData) {
 export async function setTaskStatus(fd: FormData) {
   const user = await requireUser("projects");
   const id = String(fd.get("id")), status = String(fd.get("status"));
+  if (!["todo", "doing", "done"].includes(status)) return;
   const [task] = await db.update(t.tasks).set({ status }).where(and(eq(t.tasks.id, id), visibleTasks(user.id))).returning();
   if (!task) return;
   await logActivity({ userId: user.id, action: "update", entity: "task", entityId: id, summary: task.personal ? `${user.name} updated a personal task` : `${user.name} moved "${task.title}" to ${status}` });

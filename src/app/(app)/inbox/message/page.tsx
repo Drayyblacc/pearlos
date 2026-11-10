@@ -18,9 +18,9 @@ export default async function Message({ searchParams }: { searchParams: Promise<
   if (!m) notFound();
   const images = sp.images === "1";
   // email HTML is untrusted: it renders in a sandboxed frame with no scripts, and remote images stay blocked until you allow them
-  const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: cid:${images ? " https: http:" : ""};`;
+  const csp = `default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data: cid:${images ? " https: http:" : ""}; form-action 'none'; base-uri 'none';`;
   const doc = m.html
-    ? `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>body{font-family:-apple-system,Segoe UI,sans-serif;font-size:14px;color:#111;background:#fff;margin:16px;word-wrap:break-word}</style></head><body>${m.html}</body></html>`
+    ? `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>body{font-family:-apple-system,Segoe UI,sans-serif;font-size:14px;color:#111;background:#fff;margin:16px;word-wrap:break-word}</style></head><body>${m.html.replace(/<\s*\/?\s*(meta|base|link|script|iframe|frame|object|embed|form)\b[^>]*>/gi, "")}</body></html>`
     : null;
   const quoted = `\n\n\nOn ${dateTime(m.date)}, ${m.from} wrote:\n` + m.text.split("\n").slice(0, 60).map((l) => `> ${l}`).join("\n");
   const refs = [...(Array.isArray(m.references) ? m.references : m.references ? [m.references] : []), m.messageId].filter(Boolean).join(" ");

@@ -6,11 +6,13 @@ import type { Monitor } from "@/db/schema";
 import { notify } from "./notify";
 import { logActivity } from "./log";
 import { listHosting } from "./twentyi";
+import { assertPublicHost, safeFetch } from "./netguard";
 
 async function probe(url: string) {
   const started = Date.now();
   try {
-    const r = await fetch(url, { headers: { "user-agent": "PearlOS-Uptime/1.0" }, redirect: "follow", signal: AbortSignal.timeout(15000), cache: "no-store" });
+    // only public addresses, checked again on every redirect, so a monitor cannot be pointed at the server's own network
+    const r = await safeFetch(url, { headers: { "user-agent": "PearlOS-Uptime/1.0" }, signal: AbortSignal.timeout(15000), cache: "no-store" });
     await r.body?.cancel().catch(() => {});
     return { ok: r.status < 400, code: r.status, ms: Date.now() - started, error: r.status >= 400 ? `HTTP ${r.status}` : null };
   } catch (e) {
@@ -73,7 +75,7 @@ export async function runCertificates() {
   const soon: string[] = [];
   for (const m of all) {
     const u = new URL(m.url);
-    const exp = await certExpiry(u.hostname, Number(u.port) || 443);
+    const exp = await assertPublicHost(u.hostname).then(() => certExpiry(u.hostname, Number(u.port) || 443)).catch(() => null);
     await db.update(t.monitors).set({ sslExpiresAt: exp }).where(eq(t.monitors.id, m.id));
     if (exp && exp.getTime() - Date.now() < 14 * 864e5) soon.push(`${m.name}: ${exp.getTime() < Date.now() ? "EXPIRED" : "expires"} ${exp.toDateString()}`);
   }

@@ -11,7 +11,14 @@ import { canOpen, type Module } from "./permissions";
 
 const COOKIE = "pearl_session";
 const DAYS = 14;
-const secret = () => new TextEncoder().encode(process.env.SESSION_SECRET!);
+const secret = () => {
+  const v = process.env.SESSION_SECRET ?? "";
+  // a short or missing secret would let anyone forge a sign in
+  if (v.length < 32) throw new Error("SESSION_SECRET is missing or too short. Set it to at least 32 random characters (openssl rand -hex 32).");
+  return new TextEncoder().encode(v);
+};
+// compared against when the email is unknown, so a wrong email takes as long as a wrong password
+const DUMMY_HASH = bcrypt.hashSync("pearl-os-no-such-user", 12);
 
 export async function hashPassword(pw: string) {
   return bcrypt.hash(pw, 12);
@@ -27,8 +34,8 @@ export async function clientInfo() {
 
 export async function login(email: string, password: string) {
   const [user] = await db.select().from(t.users).where(eq(t.users.email, email.toLowerCase().trim()));
-  if (!user || !user.active) return null;
-  if (!(await bcrypt.compare(password, user.passwordHash))) return null;
+  const ok = await bcrypt.compare(password, user?.passwordHash ?? DUMMY_HASH);
+  if (!user || !user.active || !ok) return null;
   const info = await clientInfo();
   const expiresAt = new Date(Date.now() + DAYS * 864e5);
   const [s] = await db
@@ -42,7 +49,8 @@ export async function login(email: string, password: string) {
   (await cookies()).set(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
-    secure: process.env.APP_URL?.startsWith("https"),
+    secure: !!process.env.APP_URL?.startsWith("https"),
+    priority: "high",
     path: "/",
     expires: expiresAt,
   });
@@ -54,18 +62,29 @@ export async function logout() {
   const token = jar.get(COOKIE)?.value;
   if (token) {
     try {
-      const { payload } = await jwtVerify(token, secret());
+      const { payload } = await jwtVerify(token, secret(), { algorithms: ["HS256"] });
       await db.update(t.sessions).set({ revoked: true }).where(eq(t.sessions.id, payload.sid as string));
     } catch {}
   }
   jar.delete(COOKIE);
 }
 
+/** The id of the session this request is signed in with, or null. */
+export async function currentSessionId(): Promise<string | null> {
+  const token = (await cookies()).get(COOKIE)?.value;
+  if (!token) return null;
+  try { return ((await jwtVerify(token, secret(), { algorithms: ["HS256"] })).payload.sid as string) ?? null; } catch { return null; }
+}
+
+export async function checkPassword(user: User, password: string) {
+  return bcrypt.compare(password, user.passwordHash);
+}
+
 export const currentUser = cache(async (): Promise<User | null> => {
   const token = (await cookies()).get(COOKIE)?.value;
   if (!token) return null;
   try {
-    const { payload } = await jwtVerify(token, secret());
+    const { payload } = await jwtVerify(token, secret(), { algorithms: ["HS256"] });
     const rows = await db
       .select({ user: t.users, session: t.sessions })
       .from(t.sessions)

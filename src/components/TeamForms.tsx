@@ -54,9 +54,11 @@ export function ResetPasswordForm({ id }: { id: string }) {
 export function OwnPasswordForm() {
   const [state, action, pending] = useActionState<TeamState, FormData>(changeOwnPassword, undefined);
   return (
-    <form action={action} className="row">
+    <form action={action} className="row wrap">
       {state?.error && <div className="flash">{state.error}</div>}
-      <input className="input" name="password" type="password" placeholder="New password" minLength={10} required />
+      {state?.ok && <div className="flash ok">{state.ok}</div>}
+      <input className="input" name="current" type="password" placeholder="Current password" autoComplete="current-password" required />
+      <input className="input" name="password" type="password" placeholder="New password" autoComplete="new-password" minLength={10} required />
       <button className="btn" disabled={pending}>Change my password</button>
     </form>
   );

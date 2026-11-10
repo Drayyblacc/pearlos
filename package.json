@@ -43,5 +43,8 @@
     "eslint-config-next": "15.5.29",
     "tsx": "^4.23.15",
     "typescript": "^5"
+  },
+  "overrides": {
+    "postcss": "^8.5.32"
   }
 }

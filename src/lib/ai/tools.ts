@@ -10,7 +10,10 @@ import { listMessages, mailAccountFor, myMailAccounts, readMessage } from "@/lib
 import { readPage, mapSite, webSearch } from "@/lib/web";
 import type { ToolDef } from "./providers";
 
-type Ctx = { user: User; scope: "PERSONAL" | "BUSINESS" };
+// others: everyone else who can read this chat. The assistant must not fetch for one person what the others are not allowed to see.
+type Ctx = { user: User; scope: "PERSONAL" | "BUSINESS"; others?: User[] };
+/** Tools that reach one person's private data. Never offered in a chat other people can read. */
+const PRIVATE_TOOLS = new Set(["search_mail", "read_mail", "search_past_chats"]);
 type Tool = ToolDef & { module: Module; run: (args: Record<string, unknown>, ctx: Ctx) => Promise<unknown> };
 
 const s = (v: unknown) => (v == null ? undefined : String(v));
@@ -32,7 +35,7 @@ const TOOLS: Tool[] = [
     description: "Create a new client record.",
     parameters: { type: "object", properties: { name: { type: "string" }, company: { type: "string" }, email: { type: "string" }, phone: { type: "string" }, status: { type: "string", enum: ["lead", "active", "past"] }, notes: { type: "string" } }, required: ["name"] },
     run: async (a, { user }) => {
-      const [c] = await db.insert(t.clients).values({ name: s(a.name)!, company: s(a.company), email: s(a.email), phone: s(a.phone), status: s(a.status) ?? "active", notes: s(a.notes), ownerId: user.id }).returning();
+      const [c] = await db.insert(t.clients).values({ name: s(a.name)!, company: s(a.company), email: s(a.email), phone: s(a.phone), status: ["lead", "active", "past"].includes(String(a.status)) ? String(a.status) : "active", notes: s(a.notes), ownerId: user.id }).returning();
       await logActivity({ userId: user.id, actorType: "AI", action: "create", entity: "client", entityId: c.id, summary: `AI created client ${c.name} for ${user.name}` });
       return c;
     },
@@ -53,8 +56,9 @@ const TOOLS: Tool[] = [
     name: "list_tasks", module: "projects",
     description: "List tasks. assignee 'me' for the current user, or 'all'. status: todo, doing, done or open (not done).",
     parameters: { type: "object", properties: { assignee: { type: "string", enum: ["me", "all"] }, status: { type: "string" } } },
-    run: async ({ assignee, status }, { user }) => {
-      const conds = [visibleTasks(user.id)];
+    run: async ({ assignee, status }, { user, scope }) => {
+      // personal tasks only ever show in a personal chat
+      const conds = [scope === "PERSONAL" ? visibleTasks(user.id) : eq(t.tasks.personal, false)];
       if (assignee !== "all") conds.push(eq(t.tasks.assigneeId, user.id));
       if (status === "open") conds.push(sql`${t.tasks.status} <> 'done'`);
       else if (status) conds.push(eq(t.tasks.status, String(status)));
@@ -87,6 +91,7 @@ const TOOLS: Tool[] = [
     description: "Change a task status to todo, doing or done.",
     parameters: { type: "object", properties: { taskId: { type: "string" }, status: { type: "string", enum: ["todo", "doing", "done"] } }, required: ["taskId", "status"] },
     run: async ({ taskId, status }, { user }) => {
+      if (!["todo", "doing", "done"].includes(String(status))) return { error: "Unknown status" };
       const [task] = await db.update(t.tasks).set({ status: String(status) }).where(and(eq(t.tasks.id, String(taskId)), visibleTasks(user.id))).returning();
       if (!task) return { error: "Task not found" };
       await logActivity({ userId: user.id, actorType: "AI", action: "update", entity: "task", entityId: task.id, summary: `AI set task "${task.title}" to ${status}` });
@@ -187,6 +192,7 @@ const TOOLS: Tool[] = [
     description: "Move a deal to another stage (lead, contacted, quoted, negotiating, won, lost).",
     parameters: { type: "object", properties: { dealId: { type: "string" }, stage: { type: "string", enum: ["lead", "contacted", "quoted", "negotiating", "won", "lost"] }, reason: { type: "string" } }, required: ["dealId", "stage"] },
     run: async ({ dealId, stage, reason }, { user }) => {
+      if (!["lead", "contacted", "quoted", "negotiating", "won", "lost"].includes(String(stage))) return { error: "Unknown stage" };
       const closing = stage === "won" || stage === "lost";
       const [d] = await db.update(t.deals).set({ stage: String(stage), ...(closing ? { closedAt: new Date(), nextFollowUpAt: null, lostReason: stage === "lost" ? s(reason) ?? null : null } : {}) }).where(eq(t.deals.id, String(dealId))).returning();
       if (!d) return { error: "Deal not found" };
@@ -262,12 +268,12 @@ export async function searchMemory(user: User, query: string, limit = 12, scope:
     .from(t.memoryNotes).where(match ? and(visible, match) : visible).orderBy(desc(t.memoryNotes.updatedAt)).limit(limit);
 }
 
-export function toolsFor(user: User) {
-  return TOOLS.filter((x) => canOpen(user, x.module));
+export function toolsFor(user: User, others: User[] = []) {
+  return TOOLS.filter((x) => canOpen(user, x.module) && (!others.length || (!PRIVATE_TOOLS.has(x.name) && others.every((o) => canOpen(o, x.module)))));
 }
 
 export async function runTool(name: string, args: Record<string, unknown>, ctx: Ctx) {
-  const tool = toolsFor(ctx.user).find((x) => x.name === name);
+  const tool = toolsFor(ctx.user, ctx.others).find((x) => x.name === name);
   if (!tool) return { error: `Tool ${name} is not available to this user.` };
   try {
     return await tool.run(args ?? {}, ctx);

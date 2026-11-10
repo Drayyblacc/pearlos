@@ -8,6 +8,7 @@ import { logActivity } from "@/lib/log";
 import { encrypt } from "@/lib/crypto";
 import { mailAccountFor, sendMail, testMailAccount } from "@/lib/mail";
 import { str } from "@/lib/format";
+import { assertPublicHost } from "@/lib/netguard";
 
 export type MailState = { error?: string; ok?: string; values?: Record<string, string> } | undefined;
 
@@ -28,7 +29,10 @@ export async function addMailAccount(_: MailState, fd: FormData): Promise<MailSt
   };
   const values = { label: str(fd.get("label")) ?? "", email, username: str(fd.get("username")) ?? "", preset: str(fd.get("preset")) ?? "custom" };
   if (!email.includes("@") || !password || !acc.imapHost || !acc.smtpHost) return { error: "Email, password and both servers are required.", values };
+  if (process.env.PEARL_ALLOW_PRIVATE_FETCH !== "1" && (![143, 993].includes(acc.imapPort) || ![25, 465, 587, 2525].includes(acc.smtpPort))) return { error: "Use a standard mail port: 993 or 143 for incoming, 465 or 587 for outgoing.", values };
   try {
+    // mail servers must be on the public internet, so this form cannot be used to probe the server's own network
+    await assertPublicHost(acc.imapHost); await assertPublicHost(acc.smtpHost);
     await testMailAccount(acc, password);
   } catch (e) {
     return { error: (e as Error).message, values };

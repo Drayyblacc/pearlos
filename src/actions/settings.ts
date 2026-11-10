@@ -38,7 +38,8 @@ export async function saveSettingsAction(fd: FormData) {
   s.aiMonthlyBudget = toNum(fd.get("ai_budget")) ?? 0;
   s.aiDailyBudget = toNum(fd.get("ai_budget_day")) ?? 0;
   s.aiWeeklyBudget = toNum(fd.get("ai_budget_week")) ?? 0;
-  s.ai.defaultProvider = (str(fd.get("ai_default")) as Provider) ?? s.ai.defaultProvider;
+  const wanted = str(fd.get("ai_default"));
+  if (wanted && ["ollama", "anthropic", "openrouter"].includes(wanted)) s.ai.defaultProvider = wanted as Provider;
   s.ai.models = {
     ollama: str(fd.get("model_ollama")) ?? s.ai.models.ollama,
     anthropic: str(fd.get("model_anthropic")) ?? s.ai.models.anthropic,
@@ -96,8 +97,21 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
     if (which === "anthropic") {
       const key = await getSecret("ANTHROPIC_API_KEY");
       if (!key) return { error: "No Claude key saved yet." };
-      const r = await fetch("https://api.anthropic.com/v1/models", { headers: { "x-api-key": key, "anthropic-version": "2023-06-01" }, signal: AbortSignal.timeout(10000) });
-      return r.ok ? { ok: "Claude API key works." } : { error: `Claude rejected the key (${r.status}).` };
+      if (/\s/.test(key) || !key.startsWith("sk-ant-")) return { error: "That does not look like a Claude API key. It should start with sk-ant- and have no spaces or line breaks. Copy it again from console.anthropic.com, API Keys." };
+      // a real one-word request, so a key with no credit behind it is caught here and not later in a chat
+      const s = await getSettings();
+      const r = await fetch("https://api.anthropic.com/v1/messages", {
+        method: "POST", headers: { "x-api-key": key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
+        body: JSON.stringify({ model: s.ai.models.anthropic, max_tokens: 5, messages: [{ role: "user", content: "Say ok" }] }), signal: AbortSignal.timeout(20000),
+      });
+      if (r.ok) return { ok: `Claude API key works with ${s.ai.models.anthropic}.` };
+      const j = (await r.json().catch(() => null)) as { error?: { type?: string; message?: string } } | null;
+      const why = (j?.error?.message ?? "").slice(0, 200);
+      if (r.status === 401) return { error: "Claude did not accept the key. Create a new key in the Console and paste it again." };
+      if (/credit balance/i.test(why)) return { error: "The key is right, but its organization has no API credit. Check the balance at platform.claude.com/settings/billing, and that the key was created in the organization linked to your plan." };
+      if (r.status === 404 || /model/i.test(why)) return { error: `The key works, but the model "${s.ai.models.anthropic}" is not available to it. Change the Claude model under AI models below. Claude said: ${why}` };
+      if (r.status === 429) return { error: `The key works, but Claude says the limit is reached: ${why}` };
+      return { error: `Claude answered ${r.status}: ${why || "no reason given"}` };
     }
     if (which === "openrouter") {
       const key = await getSecret("OPENROUTER_API_KEY");
