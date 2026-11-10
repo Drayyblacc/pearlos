@@ -6,6 +6,7 @@ import { getSecret } from "@/lib/secrets";
 import { domainParts, listDomains, listHosting, safeId } from "@/lib/twentyi";
 import { PageHead } from "@/components/ui";
 import { PartCard } from "@/components/JsonView";
+import { DnsTable } from "@/components/HostingViews";
 import { date } from "@/lib/format";
 
 export default async function DomainPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ fresh?: string }> }) {
@@ -27,14 +28,14 @@ export default async function DomainPage({ params, searchParams }: { params: Pro
         <Link href={`/hosting/domain/${id}?fresh=1`} className="btn" prefetch={false}><RefreshCw /> Refresh from 20i</Link>
       </PageHead>
       <div className="stack">
-        <PartCard title="DNS records" note="where the website and email for this domain point" part={parts.dns} />
+        <PartCard title="DNS records" note="where the website and email for this domain point" part={parts.dns} view={parts.dns.ok ? DnsTable({ data: parts.dns.data }) : undefined} />
         <div className="grid g2" style={{ alignItems: "start" }}>
           <PartCard title="Nameservers" part={parts.nameservers} />
           <PartCard title="Expiry at the registry" part={parts.expiry} />
           <PartCard title="Privacy" part={parts.privacy} />
           <PartCard title="Transfer in progress" part={parts.transfer} />
         </div>
-        <PartCard title="WHOIS" part={parts.whois} />
+        <PartCard title="WHOIS" note="the public record for this domain" part={parts.whois} view={parts.whois.ok && typeof parts.whois.data === "string" ? <pre className="mono" style={{ fontSize: 12, whiteSpace: "pre-wrap", margin: 0, maxHeight: 360, overflow: "auto" }}>{parts.whois.data.trim()}</pre> : undefined} />
         <PartCard title="Registered contacts" part={parts.contacts} />
       </div>
     </>

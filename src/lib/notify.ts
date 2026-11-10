@@ -32,12 +32,22 @@ async function whatsapp(text: string) {
   if (!r.ok) throw new Error(`Twilio answered ${r.status}: ${(await r.text()).slice(0, 150)}`);
 }
 
+/** The mailbox alerts are sent from: the one chosen in Settings, otherwise the first business mailbox, otherwise the owner's first mailbox. */
+async function alertSender() {
+  const s = await getSettings();
+  const all = await db.select().from(t.mailAccounts);
+  const chosen = all.find((a) => a.id === s.alerts.emailFromAccountId);
+  if (chosen) return chosen;
+  const owners = (await db.select({ id: t.users.id }).from(t.users).where(eq(t.users.role, "OWNER"))).map((u) => u.id);
+  return all.find((a) => a.scope === "BUSINESS") ?? all.find((a) => owners.includes(a.userId)) ?? null;
+}
+
 async function email(subject: string, text: string) {
   const s = await getSettings();
-  if (!s.alerts.emailTo || !s.alerts.emailFromAccountId) throw new Error("Choose an alert email address and a mailbox to send from in Settings");
-  const [acc] = await db.select().from(t.mailAccounts).where(eq(t.mailAccounts.id, s.alerts.emailFromAccountId));
-  if (!acc) throw new Error("The mailbox chosen for alerts no longer exists");
-  await sendMail({ ...acc, signature: null }, { to: s.alerts.emailTo, subject, text });
+  if (!s.alerts.emailTo) throw new Error("Enter the address alerts should go to in Settings, Alerts");
+  const acc = await alertSender();
+  if (!acc) throw new Error("No mailbox is connected to send alerts from. Add one in Inbox, Mail accounts");
+  await sendMail({ ...acc, signature: null }, { to: s.alerts.emailTo, subject: `[Pearl OS] ${subject}`, text: `${text}\n\nSent automatically by Pearl OS.` }, { keepCopy: false });
 }
 
 /** Sends an alert to every channel switched on in Settings. Failures are logged, never thrown, so one broken channel cannot stop a routine. */
@@ -45,7 +55,7 @@ async function configured(c: Channel) {
   const s = await getSettings();
   if (c === "telegram") return !!(await getSecret("TELEGRAM_BOT_TOKEN")) && !!(await getSecret("TELEGRAM_CHAT_ID"));
   if (c === "whatsapp") return !!(await getSecret("TWILIO_ACCOUNT_SID")) && !!(await getSecret("TWILIO_AUTH_TOKEN")) && !!(await getSecret("WHATSAPP_TO"));
-  return !!(s.alerts.emailTo && s.alerts.emailFromAccountId);
+  return !!(s.alerts.emailTo && (await alertSender()));
 }
 
 export async function notify(subject: string, text: string, only?: Channel[]) {

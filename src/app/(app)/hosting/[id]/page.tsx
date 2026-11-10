@@ -6,21 +6,35 @@ import { requireUser } from "@/lib/auth";
 import { getSecret } from "@/lib/secrets";
 import { PACKAGE_PARTS, packageMail, packageTab, read, safeId, type PackageTab, type Part } from "@/lib/twentyi";
 import { PageHead } from "@/components/ui";
-import { PartCard } from "@/components/JsonView";
+import { PartCard, Raw } from "@/components/JsonView";
+import * as V from "@/components/HostingViews";
 import { ScanButton } from "@/components/ScanButton";
 import { ago } from "@/lib/format";
 
 const TABS: [PackageTab, string][] = [["overview", "Overview"], ["usage", "Usage"], ["security", "Security"], ["wordpress", "WordPress"], ["software", "Software and data"], ["email", "Email"], ["logs", "Logs"]];
 // what each part is, in plain words
 const TITLES: Record<string, [string, string?]> = {
-  package: ["Package"], web: ["Website details"], limits: ["Limits on this package"], stackUsers: ["People with a control panel login"], documentRoots: ["Folders each domain is served from"],
-  usage: ["Disk and bandwidth used"], bandwidth: ["Bandwidth and visits"], webLimits: ["Web limits"], cdn: ["CDN traffic"],
-  malwareScan: ["Malware scan", "20i's own scan of the files on the server"], malwareReport: ["Latest malware report"], certificates: ["SSL certificates"], forceSsl: ["Force HTTPS"], blockedIps: ["Blocked IP addresses"], blockedCountries: ["Blocked countries"], maintenance: ["Maintenance mode"], hotlinking: ["Hotlink protection"],
-  installed: ["Is WordPress installed"], version: ["WordPress version"], checksum: ["Core files check", "Whether WordPress's own files match the official ones. A mismatch can mean tampering."], plugins: ["Plugins"], themes: ["Themes"], users: ["WordPress users"], settings: ["WordPress settings"],
-  php: ["PHP version"], applications: ["Installed applications"], cache: ["Cache"], databases: ["Databases"], subdomains: ["Subdomains"], redirects: ["Redirects"], tasks: ["Scheduled tasks (cron)"], indexing: ["Directory listing"],
-  forwarders: ["Mail forwarders"], logs: ["Access and error logs"],
+  package: ["Package"], web: ["Server and addresses"], limits: ["What this plan allows"], stackUsers: ["People with a control panel login"], documentRoots: ["Folders each name is served from"],
+  usage: ["Disk and bandwidth used"], bandwidth: ["Bandwidth and visits"], cdn: ["CDN traffic"],
+  malwareScan: ["Malware scan", "20i's own scan of the files on the server"], malwareReport: ["Latest malware report"], certificates: ["SSL certificates"], blockedIps: ["Blocked IP addresses"], blockedCountries: ["Blocked countries"], maintenance: ["Maintenance mode"], hotlinking: ["Hotlink protection"],
+  installed: ["Is WordPress installed"], version: ["WordPress version"], checksum: ["Core files check", "compares WordPress's own files with the official ones"], plugins: ["Plugins"], themes: ["Themes"], users: ["WordPress users"], admins: ["WordPress administrators"], settings: ["WordPress settings"],
+  php: ["PHP version"], applications: ["Installed applications"], cache: ["How long browsers keep files"], databases: ["Databases"], subdomains: ["Subdomains"], redirects: ["Redirects"], tasks: ["Scheduled tasks (cron)"], indexing: ["Directory listing"],
+  logs: ["Access and error logs"],
 };
-const WIDE = new Set(["plugins", "themes", "users", "databases", "bandwidth", "usage", "logs", "web", "certificates", "forwarders", "malwareReport"]);
+const WIDE = new Set(["plugins", "themes", "users", "admins", "databases", "web", "certificates", "malwareReport", "limits", "redirects"]);
+// purpose built displays for the parts whose layout is known; anything they do not recognise falls back to the plain view
+const VIEWS: Record<string, (d: unknown) => React.ReactNode> = {
+  package: (d) => V.PackageSummary({ data: d }), web: (d) => V.WebSummary({ data: d }), limits: (d) => V.LimitsSummary({ data: d }),
+  usage: (d) => V.UsageStats({ data: d }), bandwidth: (d) => V.TrafficCharts({ data: d }), cdn: (d) => V.CdnCharts({ data: d }),
+  malwareScan: (d) => V.MalwareView({ data: d }), certificates: (d) => V.CertTable({ data: d }), maintenance: (d) => V.MaintenanceView({ data: d }),
+  version: (d) => V.WpVersion({ data: d }), checksum: (d) => V.WpChecksum({ data: d }), plugins: (d) => V.WpItems({ data: d, kind: "plugin" }), themes: (d) => V.WpItems({ data: d, kind: "theme" }),
+  php: (d) => V.PhpView({ data: d }), cache: (d) => V.CacheView({ data: d }), redirects: (d) => V.RedirectsView({ data: d }), indexing: (d) => V.IndexingView({ data: d }), databases: (d) => V.DatabasesView({ data: d }),
+  logs: (d) => V.LogView({ data: d }),
+};
+// these are shown as their own blocks of cards and charts, not inside one card
+const BARE = new Set(["usage", "bandwidth", "cdn", "logs"]);
+
+const hasMail = (d: unknown) => { const o = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; return ["mailbox", "forward", "catchall"].some((k) => Array.isArray(o[k]) && (o[k] as unknown[]).length > 0); };
 
 export default async function PackagePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; fresh?: string }> }) {
   await requireUser("hosting");
@@ -57,24 +71,30 @@ export default async function PackagePage({ params, searchParams }: { params: Pr
         <span className="faint" style={{ fontSize: 12 }}>Read from 20i {ago(new Date(oldest))}. Passwords and keys are never shown.</span>
       </div>
 
-      {tab === "overview" && pkgPart.ok && <div style={{ marginBottom: 16 }}><PartCard title="Package" part={pkgPart} /></div>}
+      {tab === "overview" && pkgPart.ok && <div style={{ marginBottom: 16 }}><PartCard title="Package" part={pkgPart} view={VIEWS.package(pkgPart.data)} /></div>}
       {allMissing && tab === "wordpress" && <div className="card empty">20i reports no WordPress details for this package. It is probably not a WordPress site.</div>}
       {!(allMissing && tab === "wordpress") && (
         <div className="grid g2" style={{ alignItems: "start" }}>
-          {keys.map((k) => (
-            <div key={k} style={WIDE.has(k) ? { gridColumn: "1 / -1" } : undefined}>
-              <PartCard title={TITLES[k]?.[0] ?? k} note={TITLES[k]?.[1]} part={parts[k]}>{k === "malwareScan" && <ScanButton id={id} name={name} />}</PartCard>
-            </div>
-          ))}
+          {keys.map((k) => {
+            const p = parts[k], view = p.ok ? VIEWS[k]?.(p.data) : null;
+            if (tab === "security" && k === "web") return <div key={k}><PartCard title="Force HTTPS" part={p} view={p.ok ? V.WebSwitches({ data: p.data }) ?? <span className="faint">Not reported for this package.</span> : undefined} /></div>;
+            if (BARE.has(k) && view) return <div key={k} style={{ gridColumn: "1 / -1" }}>{view}<Raw data={p.data} /></div>;
+            return (
+              <div key={k} style={WIDE.has(k) || BARE.has(k) ? { gridColumn: "1 / -1" } : undefined}>
+                <PartCard title={TITLES[k]?.[0] ?? k} note={TITLES[k]?.[1]} part={p} view={view}>{k === "malwareScan" && <ScanButton id={id} name={name} />}</PartCard>
+              </div>
+            );
+          })}
         </div>
       )}
       {tab === "email" && (
-        <div className="stack" style={{ marginTop: 16 }}>
+        <div className="stack">
           {mail.length === 0 && <div className="card empty">No domain names on this package to look up mail for.</div>}
-          {mail.map((m) => <PartCard key={m.domain} title={`Mail for ${m.domain}`} note="mailboxes, forwarders and settings" part={m.part} />)}
+          {mail.filter((m) => hasMail(m.part.data) || !m.part.ok).map((m) => <PartCard key={m.domain} title={`Mail for ${m.domain}`} part={m.part} view={m.part.ok ? V.MailView({ data: m.part.data, domain: m.domain }) : undefined} />)}
+          {mail.some((m) => m.part.ok && !hasMail(m.part.data)) && <div className="card faint">No mailboxes or forwarders on: {mail.filter((m) => m.part.ok && !hasMail(m.part.data)).map((m) => m.domain).join(", ")}</div>}
         </div>
       )}
-      {tab === "logs" && <p className="faint" style={{ marginTop: 12 }}>These are the logs kept by the server. This is where blocked requests, repeated login attempts and errors show up, which monitoring from outside cannot see.</p>}
+      {tab === "logs" && <p className="faint" style={{ marginTop: 12 }}>These are the logs kept by the server, the most recent lines 20i holds. This is where repeated login attempts, probing and errors show up, which monitoring from outside cannot see. They are checked for you every six hours.</p>}
     </>
   );
 }

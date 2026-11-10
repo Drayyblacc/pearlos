@@ -83,17 +83,23 @@ export function JsonView({ data, depth = 0 }: { data: unknown; depth?: number })
   return <Leaf v={data} />;
 }
 
-export function PartCard({ title, note, part, children }: { title: string; note?: string; part: { ok: boolean; data: unknown; error: string; missing: boolean; path: string }; children?: React.ReactNode }) {
+export function Raw({ data }: { data: unknown }) {
+  if (empty(data)) return null;
+  return (
+    <details style={{ marginTop: 12 }}><summary className="faint" style={{ fontSize: 12, cursor: "pointer" }}>Exactly as 20i sent it</summary>
+      <pre className="mono" style={{ fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 360, overflow: "auto", margin: "8px 0 0", padding: 10, borderRadius: 8, background: "rgba(0,0,0,.3)" }}>{JSON.stringify(data, null, 2).slice(0, 20000)}</pre>
+    </details>
+  );
+}
+
+/** One part of what 20i returned. view is a purpose built display; without one the plain view is used. */
+export function PartCard({ title, note, part, view, children }: { title: string; note?: string; part: { ok: boolean; data: unknown; error: string; missing: boolean; path: string }; view?: React.ReactNode; children?: React.ReactNode }) {
   return (
     <div className="card">
       <div className="card-head"><span className="h2">{title}</span>{note && <span className="faint" style={{ fontSize: 12 }}>{note}</span>}</div>
       {children}
-      {part.ok ? <JsonView data={part.data} /> : part.missing ? <div className="faint">20i does not provide this for this package.</div> : <div className="flash" style={{ margin: 0 }}>Could not read this from 20i: {part.error}</div>}
-      {part.ok && !empty(part.data) && (
-        <details style={{ marginTop: 12 }}><summary className="faint" style={{ fontSize: 12, cursor: "pointer" }}>Exactly as 20i sent it</summary>
-          <pre className="mono" style={{ fontSize: 11.5, whiteSpace: "pre-wrap", wordBreak: "break-word", maxHeight: 360, overflow: "auto", margin: "8px 0 0", padding: 10, borderRadius: 8, background: "rgba(0,0,0,.3)" }}>{JSON.stringify(part.data, null, 2).slice(0, 20000)}</pre>
-        </details>
-      )}
+      {part.ok ? (view ?? <JsonView data={part.data} />) : part.missing ? <div className="faint">20i does not provide this for this package.</div> : <div className="flash" style={{ margin: 0 }}>Could not read this from 20i: {part.error}</div>}
+      {part.ok && <Raw data={part.data} />}
     </div>
   );
 }

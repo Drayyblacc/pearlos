@@ -5,6 +5,7 @@ import { getSecret } from "@/lib/secrets";
 import { accountParts, listDomains, listHosting, type Domain, type Hosting } from "@/lib/twentyi";
 import { PageHead } from "@/components/ui";
 import { PartCard } from "@/components/JsonView";
+import { TypesTable } from "@/components/HostingViews";
 import { date } from "@/lib/format";
 
 const host = (u: string) => { try { return new URL(u).hostname.replace(/^www\./, "").toLowerCase(); } catch { return ""; } };
@@ -77,7 +78,7 @@ export default async function HostingPage() {
             </div>
           ) : <PartCard title="Control panel users" note="StackCP logins and what each can reach" part={account.users} />}
           <PartCard title="Cloud servers" part={account.cloud} />
-          <PartCard title="Package types" note="the plans you can create packages on" part={account.types} />
+          <PartCard title="Package types" note="the plans you can create packages on" part={account.types} view={account.types.ok ? TypesTable({ data: account.types.data }) : undefined} />
           <PartCard title="Package count" part={account.count} />
         </div>
       </div>

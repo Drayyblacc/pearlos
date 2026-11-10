@@ -10,8 +10,8 @@ import { fullCheck, saveMonitor } from "@/actions/monitors";
 import { ago, date } from "@/lib/format";
 
 const stamp = (d: Date) => d.toLocaleString("en-GB", { timeZone: "Europe/London", day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit" });
-const KIND: Record<string, string> = { down: "Outage", slow: "Slow", defaced: "Defaced", redirect: "Redirect", spam: "Spam injected", script: "New outside code", dns: "DNS change", ssl: "Certificate", exposed: "Exposed file", keyword: "Text missing", content: "Content", challenge: "Challenge page" };
-const ATTACK = ["defaced", "redirect", "spam", "script", "challenge"];
+const KIND: Record<string, string> = { down: "Outage", slow: "Slow", defaced: "Defaced", redirect: "Redirect", spam: "Spam injected", script: "New outside code", dns: "DNS change", ssl: "Certificate", exposed: "Exposed file", keyword: "Text missing", content: "Content", challenge: "Challenge page", malware: "Malware", attack: "Attack traffic" };
+const ATTACK = ["defaced", "redirect", "spam", "script", "challenge", "malware", "attack"];
 
 export default async function MonitorPage({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("monitors");

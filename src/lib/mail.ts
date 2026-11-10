@@ -154,9 +154,10 @@ export function withSignature(a: Pick<MailAccount, "signature">, text: string) {
   return quoteAt > -1 ? `${text.slice(0, quoteAt).trimEnd()}\n\n${sig}\n${text.slice(quoteAt)}` : `${text.trimEnd()}\n\n${sig}`;
 }
 
-export async function sendMail(a: MailAccount, msg: { to: string; cc?: string; subject: string; text: string; inReplyTo?: string; references?: string | string[]; attachments?: { filename: string; content: Buffer }[] }) {
+export async function sendMail(a: MailAccount, msg: { to: string; cc?: string; subject: string; text: string; inReplyTo?: string; references?: string | string[]; attachments?: { filename: string; content: Buffer }[] }, opts: { keepCopy?: boolean } = {}) {
   const mail = { from: `${a.label} <${a.email}>`, ...msg, text: withSignature(a, msg.text) };
   const info = await smtp(a).sendMail(mail);
+  if (opts.keepCopy === false) return info.messageId; // automatic alerts would only clutter the Sent folder
   // keep a copy in the Sent folder so it also shows in webmail
   try {
     const raw = await new Promise<Buffer>((res, rej) =>

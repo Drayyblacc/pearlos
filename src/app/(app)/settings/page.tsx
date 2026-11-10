@@ -102,7 +102,7 @@ export default async function SettingsPage() {
             </Field>
             <Field label="Send website lead replies and invoices from">
               <select className="select" name="agent_send_from" defaultValue={s.agent.defaultSendAccountId}>
-                <option value="">Choose a mailbox</option>
+                <option value="">Automatic: the first business mailbox</option>
                 {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}</option>)}
               </select>
             </Field>
@@ -125,11 +125,12 @@ export default async function SettingsPage() {
             <Field label="Send email alerts to"><input className="input" name="alert_email_to" type="email" defaultValue={s.alerts.emailTo} /></Field>
             <Field label="Send email alerts from">
               <select className="select" name="alert_email_from" defaultValue={s.alerts.emailFromAccountId}>
-                <option value="">Choose a mailbox</option>
+                <option value="">Automatic: the first business mailbox</option>
                 {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}</option>)}
               </select>
             </Field>
           </div>
+          {boxes.length === 0 && <p className="faint" style={{ fontSize: 12.5 }}>No mailbox is connected yet, so email alerts cannot be sent. Add one in Inbox, Mail accounts. After that alerts go out by themselves.</p>}
           <div className="row" style={{ marginTop: 12 }}><TestAlert /></div>
         </div>
         <div><button className="btn primary">Save settings</button></div>

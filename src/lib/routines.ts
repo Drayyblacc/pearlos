@@ -14,6 +14,7 @@ import { runFollowUps } from "./sales";
 import { runProspecting } from "./prospecting";
 import { runCertificates, runUptime } from "./monitoring";
 import { runSiteHealth } from "./sitehealth";
+import { runHostingWatch } from "./hostingwatch";
 
 type Def = { key: string; name: string; description: string; everyMinutes?: number; atTime?: string; weekday?: number; run: () => Promise<string> };
 
@@ -73,6 +74,11 @@ export const ROUTINES: Def[] = [
     key: "site_health", name: "Website health and security", everyMinutes: 60,
     description: "A full look at every monitored website: speed of each stage, where the name points, the certificate, signs of tampering (defacement, spam, redirects, new outside scripts), files left exposed, and missing browser protections. Serious findings are sent as alerts.",
     run: runSiteHealth,
+  },
+  {
+    key: "hosting_watch", name: "20i malware and server logs", everyMinutes: 360,
+    description: "Asks 20i for each site's malware scan result and reads its server log for login attacks and probing. Malware is sent as an alert; attack traffic is recorded on the site's monitoring page.",
+    run: runHostingWatch,
   },
   {
     key: "certificates", name: "SSL certificates", atTime: "06:00",
