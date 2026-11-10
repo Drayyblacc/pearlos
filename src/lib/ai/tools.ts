@@ -8,6 +8,7 @@ import { logActivity } from "@/lib/log";
 import { financeSummary } from "@/lib/finance";
 import { listMessages, mailAccountFor, myMailAccounts, queueVisibleTo, readMessage } from "@/lib/mail";
 import { readPage, mapSite, webSearch } from "@/lib/web";
+import { listDomains, listHosting, packageTab } from "@/lib/twentyi";
 import type { ToolDef } from "./providers";
 
 // others: everyone else who can read this chat. The assistant must not fetch for one person what the others are not allowed to see.
@@ -228,6 +229,26 @@ const TOOLS: Tool[] = [
         incidents: inc.map((i) => ({ site: picked.find((m) => m.id === i.monitorId)?.name, kind: i.kind, severity: i.severity, what: i.title, detail: q ? i.detail : undefined, started: uk(i.startedAt), ended: i.endedAt ? uk(i.endedAt) : "still happening", minutes: Math.round(((i.endedAt?.getTime() ?? Date.now()) - i.startedAt.getTime()) / 60000) })),
         note: "Times are UK time. Seen from outside only: blocked logins and firewall hits inside the server are not visible here.",
       };
+    },
+  },
+  {
+    name: "hosting_details", module: "hosting",
+    description: "Details of one 20i hosting package, read live from 20i. Parts: overview (domains on it, limits, logins), usage (disk and bandwidth), security (malware scan, SSL, blocked addresses), wordpress (version, plugins, themes, users, core file check), software (PHP version, databases, scheduled tasks), logs. Call with no site to list all packages and domains with expiry dates.",
+    parameters: { type: "object", properties: { site: { type: "string", description: "part of the package or domain name" }, part: { type: "string", enum: ["overview", "usage", "security", "wordpress", "software", "logs"] } } },
+    run: async ({ site, part }) => {
+      const [hosting, domains] = await Promise.all([listHosting(), listDomains().catch(() => [])]);
+      const q = site ? String(site).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "") : "";
+      if (!q) return { packages: hosting.map((h) => ({ name: h.name, type: h.type, enabled: h.enabled })), domains: domains.map((d) => ({ name: d.name, expires: d.expiry?.toISOString().slice(0, 10) ?? null })) };
+      const found = hosting.filter((h) => [h.name, ...h.names].some((n) => n.toLowerCase().includes(q)));
+      if (!found.length) return { error: `No hosting package matches "${site}".`, packages: hosting.map((h) => h.name).slice(0, 80) };
+      if (found.length > 1 && !found.some((h) => h.name.toLowerCase() === q)) return { error: "More than one package matches. Ask which one.", matches: found.map((h) => h.name) };
+      const h = found.find((x) => x.name.toLowerCase() === q) ?? found[0];
+      const tab = (["overview", "usage", "security", "wordpress", "software", "logs"] as const).find((x) => x === part) ?? "overview";
+      const parts = await packageTab(h.id, tab);
+      const out: Record<string, unknown> = {};
+      for (const [k, p] of Object.entries(parts)) out[k] = p.ok ? p.data : p.missing ? "not available for this package" : `could not be read: ${p.error}`;
+      const text = JSON.stringify(out);
+      return { package: h.name, part: tab, data: text.length > 9000 ? `${text.slice(0, 9000)} [cut short: open Hosting, ${h.name} in Pearl OS for the full detail]` : out };
     },
   },
   {

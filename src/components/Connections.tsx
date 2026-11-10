@@ -59,10 +59,11 @@ export function Connections({ groups }: { groups: Group[] }) {
 export function TestAlert() {
   const [state, action, pending] = useActionState<ConnState, FormData>(testAlerts, undefined);
   return (
-    <form action={action} className="row wrap" style={{ gap: 8 }}>
+    // sits inside the settings form, so it is a button with its own action and not a second form (a form inside a form is dropped by browsers)
+    <div className="row wrap" style={{ gap: 8 }}>
       <button formAction={action} className="btn sm" disabled={pending}><PlugZap /> {pending ? "Sending..." : "Send a test alert to every channel that is on"}</button>
       {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}
       {state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}
-    </form>
+    </div>
   );
 }
