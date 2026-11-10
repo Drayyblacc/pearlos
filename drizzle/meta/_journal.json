@@ -57,6 +57,13 @@
       "when": 1794270456510,
       "tag": "0007_round_sandman",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1794271993270,
+      "tag": "0008_clean_logan",
+      "breakpoints": true
     }
   ]
 }

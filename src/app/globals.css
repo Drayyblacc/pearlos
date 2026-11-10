@@ -312,3 +312,13 @@ html:has(.chat-layout), body:has(.chat-layout) { height: 100%; overflow: hidden;
 .share-pop label { display: flex; align-items: center; gap: 8px; padding: 6px 4px; }
 .live-dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: #ff5a5a; margin-right: 7px; animation: pulse 1.2s ease-in-out infinite; vertical-align: middle; }
 .orb.listening::after { animation-duration: 1.4s; background: radial-gradient(circle, rgba(255,235,200,.95), rgba(255,122,69,.45) 40%, transparent 70%); }
+
+/* voice assistant in the side menu */
+.orb-card.on { border-color: rgba(255,122,69,.45); box-shadow: 0 0 26px rgba(255,122,69,.12); }
+.orb-card .orb { transition: transform .08s linear; }
+.orb-talk { margin-top: 10px; text-align: left; font-size: 12px; line-height: 1.45; max-height: 170px; overflow-y: auto; }
+.orb-you { color: var(--muted); padding: 6px 8px; border-radius: 10px; background: rgba(255,255,255,.04); margin-bottom: 6px; }
+.orb-reply { color: var(--text); padding: 6px 8px; border-radius: 10px; border: 1px solid var(--line); }
+.orb-err { margin-top: 8px; font-size: 11.5px; line-height: 1.45; color: var(--amber); text-align: left; }
+.linkish { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
+.linkish:hover, .orb-card a.muted:hover { color: var(--text); }

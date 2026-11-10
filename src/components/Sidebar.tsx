@@ -3,8 +3,9 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, FolderKanban, CheckSquare, Receipt, MessageSquare, Brain, Inbox, CalendarDays,
-  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse, AudioLines } from "lucide-react";
+  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
+import { VoiceOrb } from "@/components/VoiceOrb";
 
 const ICONS = {
   dashboard: LayoutDashboard, clients: Users, projects: FolderKanban, tasks: CheckSquare, finance: Receipt,
@@ -15,9 +16,9 @@ export type NavKey = keyof typeof ICONS;
 export type NavItem = { key: NavKey; href: string; label: string; badge?: string };
 
 export function Sidebar({
-  appName, tagline, work, tools, admin, user,
+  appName, tagline, work, tools, admin, user, voice,
 }: {
-  appName: string; tagline: string; work: NavItem[]; tools: NavItem[]; admin: NavItem[];
+  appName: string; tagline: string; work: NavItem[]; tools: NavItem[]; admin: NavItem[]; voice: boolean;
   user: { name: string; role: string };
 }) {
   const path = usePathname();
@@ -43,11 +44,9 @@ export function Sidebar({
         <div><div className="brand-name">{appName}</div><div className="brand-sub">{tagline}</div></div>
       </Link>
       {section("Workspace", work)}
-      <div className="orb-card">
-        <div className="orb idle" />
-        <div style={{ fontSize: 12 }}><span className="live-dot" />Assistant ready</div>
-        <Link href="/chat?talk=1" className="btn sm" style={{ marginTop: 10 }} title="Open a voice chat with the assistant"><AudioLines /> Talk</Link>
-      </div>
+      {voice
+        ? <VoiceOrb firstName={user.name.split(" ")[0]} />
+        : <div className="orb-card"><div className="orb idle" /><div style={{ fontSize: 12 }}>Assistant</div></div>}
       {section("Tools", tools)}
       {section("Control", admin)}
       <div className="sidebar-foot">

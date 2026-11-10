@@ -11,6 +11,7 @@ export const SECRET_FIELDS = {
   OLLAMA_URL: { label: "Local AI address", group: "ollama", hint: "Leave empty for this computer (http://localhost:11434)" },
   FISH_AUDIO_API_KEY: { label: "Fish Audio API key", group: "fish", hint: "fish.audio, API keys" },
   FISH_AUDIO_VOICE_ID: { label: "Fish Audio voice ID", group: "fish", hint: "Optional, the voice to use" },
+  GROQ_API_KEY: { label: "Groq API key (voice typing)", group: "stt", hint: "console.groq.com, API Keys. Free tier. Turns your speech into text in any browser" },
   GOOGLE_CLIENT_ID: { label: "Google OAuth client ID", group: "google", hint: "console.cloud.google.com, Credentials" },
   GOOGLE_CLIENT_SECRET: { label: "Google OAuth client secret", group: "google", hint: "Same place as the client ID" },
   TELEGRAM_BOT_TOKEN: { label: "Telegram bot token", group: "telegram", hint: "Message @BotFather, /newbot" },

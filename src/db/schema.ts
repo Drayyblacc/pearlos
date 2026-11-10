@@ -362,8 +362,46 @@ export const monitors = pgTable("monitors", {
   lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }),
   downSince: timestamp("down_since", { withTimezone: true }),
   sslExpiresAt: timestamp("ssl_expires_at", { withTimezone: true }),
+  // settings
+  keyword: text("keyword"), // text that must appear on the page
+  slowMs: integer("slow_ms").default(4000).notNull(), // slower than this, three checks running, counts as slow
+  slowStreak: integer("slow_streak").default(0).notNull(),
+  // what the last full check found
+  title: text("title"),
+  contentHash: text("content_hash"),
+  contentChangedAt: timestamp("content_changed_at", { withTimezone: true }),
+  finalUrl: text("final_url"),
+  ips: text("ips").array().default([]).notNull(),
+  nameservers: text("nameservers").array().default([]).notNull(),
+  scripts: text("scripts").array().default([]).notNull(), // outside hosts the page loads scripts and frames from
+  server: text("server"),
+  sslIssuer: text("ssl_issuer"),
+  sslTrusted: boolean("ssl_trusted"),
+  timing: jsonb("timing").$type<{ dns: number; connect: number; tls: number; ttfb: number; total: number }>(),
+  findings: jsonb("findings").$type<{ id: string; level: "critical" | "warning" | "info"; title: string; fix: string }[]>(),
+  grade: text("grade"),
+  deepCheckedAt: timestamp("deep_checked_at", { withTimezone: true }),
+  exposureCheckedAt: timestamp("exposure_checked_at", { withTimezone: true }),
   createdAt: created(),
 });
+
+/** Everything that went wrong with a site, with exact start and end times. endedAt empty means it is still happening. */
+export const monitorIncidents = pgTable(
+  "monitor_incidents",
+  {
+    id: id(),
+    monitorId: text("monitor_id").notNull().references(() => monitors.id, { onDelete: "cascade" }),
+    key: text("key").notNull(), // one open incident per key and site, for example down, slow, exposed:/.env
+    kind: text("kind").notNull(), // down, slow, defaced, redirect, spam, script, dns, ssl, exposed, keyword, content, challenge
+    severity: text("severity").notNull(), // critical, warning, info
+    title: text("title").notNull(),
+    detail: text("detail"),
+    startedAt: timestamp("started_at", { withTimezone: true }).defaultNow().notNull(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+  },
+  (t) => [index("incidents_monitor_idx").on(t.monitorId, t.startedAt)],
+);
+export type MonitorIncident = typeof monitorIncidents.$inferSelect;
 
 export const monitorChecks = pgTable(
   "monitor_checks",
@@ -374,6 +412,7 @@ export const monitorChecks = pgTable(
     ok: boolean("ok").notNull(),
     code: integer("code"),
     ms: integer("ms"),
+    error: text("error"),
   },
   (t) => [index("checks_monitor_at_idx").on(t.monitorId, t.at)],
 );

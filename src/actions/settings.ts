@@ -126,6 +126,12 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
       const names = (j?.models ?? []).map((m: { name: string }) => m.name);
       return names.length ? { ok: `Local AI is running with: ${names.join(", ")}.` } : { error: "Local AI is running but has no models. In Terminal run: ollama pull qwen3:8b" };
     }
+    if (which === "stt") {
+      const key = await getSecret("GROQ_API_KEY");
+      if (!key) return { error: "No Groq key saved yet." };
+      const r = await fetch("https://api.groq.com/openai/v1/models", { headers: { authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(10000) });
+      return r.ok ? { ok: "Groq key works. Voice typing is ready in every browser." } : { error: `Groq did not accept the key (${r.status}).` };
+    }
     if (which === "fish") {
       const key = await getSecret("FISH_AUDIO_API_KEY");
       if (!key) return { error: "No Fish Audio key saved yet." };

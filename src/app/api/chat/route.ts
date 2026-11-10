@@ -16,7 +16,7 @@ export async function POST(req: Request) {
   const model = typeof body?.model === "string" ? body.model.slice(0, 120) : undefined;
   if (!conversationId || !text.trim()) return NextResponse.json({ error: "Empty message" }, { status: 400 });
   try {
-    const msg = await runAgent({ user, conversationId, text: text.trim().slice(0, 20000), provider, model });
+    const msg = await runAgent({ user, conversationId, text: text.trim().slice(0, 20000), provider, model, voice: body?.voice === true });
     return NextResponse.json({ message: msg });
   } catch (e) {
     const msg = (e as Error).message;

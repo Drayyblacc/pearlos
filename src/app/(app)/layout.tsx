@@ -45,7 +45,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   return (
     <div className="shell">
-      <Sidebar appName={APP_NAME} tagline={APP_TAGLINE} work={work} tools={tools} admin={admin} user={{ name: user.name, role: user.role }} />
+      <Sidebar appName={APP_NAME} tagline={APP_TAGLINE} work={work} tools={tools} admin={admin} user={{ name: user.name, role: user.role }} voice={can("ai")} />
       <div className="main">
         <header className="topbar">
           <div className="crumbs"><b>{s.company.name}</b></div>
