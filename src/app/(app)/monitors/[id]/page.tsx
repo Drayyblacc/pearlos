@@ -115,6 +115,9 @@ export default async function MonitorPage({ params }: { params: Promise<{ id: st
               <div><div>{f.title}</div><div className="faint" style={{ fontSize: 12.5 }}>{f.fix}</div></div>
             </div>
           ))}
+          <form action={fullCheck} style={{ margin: "12px 0 0" }}><input type="hidden" name="id" value={m.id} /><input type="hidden" name="exposure" value="1" />
+            <button className="btn ghost sm">Also look for exposed files on this site</button>
+            <div className="faint" style={{ fontSize: 12, marginTop: 4 }}>Asks this one site for about a dozen files that should never be reachable (.env, .git, backups){m.exposureCheckedAt ? `. Last done ${ago(m.exposureCheckedAt)}` : ""}. A host&apos;s firewall can treat these requests as an attack, so it is never done automatically: use it on one site at a time, and rarely.</div></form>
           <p className="faint" style={{ fontSize: 12, marginBottom: 0 }}>This is what can be seen from outside, like a visitor. Blocked logins and firewall hits happen inside the server and need its own logs or a security plugin.</p>
         </div>
         <div className="stack">

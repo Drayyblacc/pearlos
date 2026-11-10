@@ -232,8 +232,10 @@ export async function deepCheck(m: Monitor, opts: { exposure?: boolean } = {}) {
   if (secure && cookies.some((c) => !/;\s*secure/i.test(c))) add("cookie-secure", "warning", "A cookie is set without the Secure flag", "Mark cookies Secure so they are never sent over plain http.");
   if (cookies.some((c) => /sess|login|auth|token/i.test(c.split("=")[0]) && !/;\s*httponly/i.test(c))) add("cookie-httponly", "warning", "A login cookie can be read by scripts", "Mark session cookies HttpOnly so injected scripts cannot steal them.");
 
-  // ---- files and doors left open (once a day; a handful of light requests)
-  const dueExposure = opts.exposure || !m.exposureCheckedAt || now.getTime() - m.exposureCheckedAt.getTime() > 23 * 3600_000;
+  // ---- files and doors left open (never automatic, see below)
+  // Only when a person asks for it on one site. Asking a server for .env, .git and backup files is exactly what an
+  // attacker's scanner does, and a host's firewall will block the address that does it across many sites.
+  const dueExposure = opts.exposure === true;
   const prior = (m.findings ?? []).filter((f) => f.id.startsWith("x-"));
   if (dueExposure && r.ok) {
     const base = new URL(`${finalUrl.protocol}//${finalUrl.host}/`);
@@ -281,12 +283,16 @@ export function gradeOf(findings: Finding[]) {
   return score === 0 ? "A" : score <= 2 ? "B" : score <= 4.5 ? "C" : score <= 7 ? "D" : "E";
 }
 
-/** Hourly: the full check for every watched site, a few at a time. */
+/** Every six hours: the full check for every watched site, one at a time with a pause between, so it never looks like a flood. */
 export async function runSiteHealth() {
+  const { monitoringBlocked } = await import("./monitoring");
+  if (await monitoringBlocked()) return "Skipped: checks from this computer are being refused, so nothing was requested";
   const all = await db.select().from(t.monitors).where(eq(t.monitors.enabled, true));
   let done = 0;
-  for (let i = 0; i < all.length; i += 4) {
-    await Promise.all(all.slice(i, i + 4).map((m) => deepCheck(m).then(() => { done++; }).catch(() => {})));
+  for (const m of all) {
+    if (m.status === "down") continue;
+    await deepCheck(m).then(() => { done++; }).catch(() => {});
+    await new Promise((r) => setTimeout(r, Number(process.env.PEARL_HEALTH_GAP ?? 4000)));
   }
   return `${done} of ${all.length} sites fully checked`;
 }

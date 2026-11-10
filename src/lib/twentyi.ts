@@ -194,7 +194,8 @@ export function analyseLog(text: string) {
   const hits: LogHit[] = [];
   for (const line of text.split("\n")) {
     const m = line.match(LINE);
-    if (m) hits.push({ host: m[1], ip: m[2], at: logDate(m[3]), method: m[4], path: m[5].slice(0, 300), status: Number(m[6]), bytes: Number(m[7]) || 0, referer: m[8], agent: m[9] });
+    // Pearl OS's own checks are never counted as visitors or suspects
+    if (m && !/PearlOS/i.test(m[9])) hits.push({ host: m[1], ip: m[2], at: logDate(m[3]), method: m[4], path: m[5].slice(0, 300), status: Number(m[6]), bytes: Number(m[7]) || 0, referer: m[8], agent: m[9] });
   }
   const tally = <K extends string>(keys: K[]) => { const c = new Map<K, number>(); for (const k of keys) c.set(k, (c.get(k) ?? 0) + 1); return [...c.entries()].sort((a, b) => b[1] - a[1]); };
   const times = hits.map((h) => h.at?.getTime() ?? 0).filter(Boolean);

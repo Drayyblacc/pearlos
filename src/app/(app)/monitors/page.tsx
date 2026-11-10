@@ -3,7 +3,7 @@ import { asc, desc, eq, sql } from "drizzle-orm";
 import { Plus, RefreshCw, Pause, PlayCircle, Trash2, Eye, EyeOff, ExternalLink } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
-import { uptimeStats } from "@/lib/monitoring";
+import { monitoringBlocked, uptimeStats } from "@/lib/monitoring";
 import { clientOptions } from "@/lib/queries";
 import { PageHead } from "@/components/ui";
 import { Import20i } from "@/components/MonitorBits";
@@ -20,6 +20,7 @@ export default async function Monitors() {
     .where(sql`${t.monitorChecks.at} > now() - interval '6 hours'`).orderBy(desc(t.monitorChecks.at)).limit(3000);
   const spark = (id: string) => recent.filter((r) => r.id === id).slice(0, 36).reverse();
   const down = rows.filter((r) => r.m.status === "down").length;
+  const blocked = await monitoringBlocked();
   const inc = (await db.execute(sql`select monitor_id,
       count(*) filter (where ended_at is null and kind <> 'down')::int as open,
       count(*) filter (where ended_at is null and severity = 'critical' and kind <> 'down')::int as critical,
@@ -34,11 +35,12 @@ export default async function Monitors() {
       <PageHead eyebrow="Hosting" title="Website monitoring" sub={`${rows.length} sites watched every 5 minutes. ${down ? `${down} down right now.` : "All up."}`}>
         <Link href="/status" target="_blank" className="btn"><ExternalLink /> Public status page</Link>
       </PageHead>
+      {blocked && <div className="flash err"><b>Checks from this computer cannot reach your sites.</b> {blocked.failing} of {blocked.of} failed in the same check at {new Date(blocked.since).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })}. {blocked.reason}. The sites themselves are probably fine: open one on your phone using mobile data. Nothing is marked as down while this lasts, and checks resume by themselves.</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <div className="card"><div className="stat-label">Down now</div><div className="stat" style={{ color: down ? "var(--red)" : "var(--green)" }}>{down}</div><div className="faint" style={{ fontSize: 12 }}>of {rows.length} sites</div></div>
         <div className="card"><div className="stat-label">Outages, 30 days</div><div className="stat">{totals.outages}</div><div className="faint" style={{ fontSize: 12 }}>across all sites</div></div>
         <div className="card"><div className="stat-label">Open issues</div><div className="stat" style={{ color: totals.critical ? "var(--red)" : totals.issues ? "var(--amber)" : "var(--green)" }}>{totals.issues}</div><div className="faint" style={{ fontSize: 12 }}>{totals.critical ? `${totals.critical} serious` : "none serious"}</div></div>
-        <div className="card"><div className="stat-label">Full check</div><div className="stat">hourly</div><div className="faint" style={{ fontSize: 12 }}>speed, tampering, exposed files, protections</div></div>
+        <div className="card"><div className="stat-label">Full check</div><div className="stat">6 hourly</div><div className="faint" style={{ fontSize: 12 }}>speed, tampering, protections</div></div>
       </div>
       <div className="grid g2" style={{ marginBottom: 16 }}>
         <div className="card">

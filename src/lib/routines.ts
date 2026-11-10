@@ -12,7 +12,7 @@ import { getSettings } from "./settings";
 import { money } from "./format";
 import { runFollowUps } from "./sales";
 import { runProspecting } from "./prospecting";
-import { runCertificates, runUptime } from "./monitoring";
+import { forgetMassFailures, runCertificates, runUptime } from "./monitoring";
 import { runSiteHealth } from "./sitehealth";
 import { runHostingWatch } from "./hostingwatch";
 import { clearInterrupted, scanSites } from "./maintenance";
@@ -72,8 +72,8 @@ export const ROUTINES: Def[] = [
     run: runUptime,
   },
   {
-    key: "site_health", name: "Website health and security", everyMinutes: 60,
-    description: "A full look at every monitored website: speed of each stage, where the name points, the certificate, signs of tampering (defacement, spam, redirects, new outside scripts), files left exposed, and missing browser protections. Serious findings are sent as alerts.",
+    key: "site_health", name: "Website health and security", everyMinutes: 360,
+    description: "A full look at every monitored website: speed of each stage, where the name points, the certificate, signs of tampering (defacement, spam, redirects, new outside scripts) and missing browser protections. One site at a time, every six hours. Serious findings are sent as alerts.",
     run: runSiteHealth,
   },
   {
@@ -194,6 +194,8 @@ export async function ensureRoutines() {
   for (const r of ROUTINES) {
     await db.insert(t.routines).values({ key: r.key, everyMinutes: r.everyMinutes ?? null, atTime: r.atTime ?? null, weekday: r.weekday ?? null }).onConflictDoNothing();
   }
+  // the full site check used to run hourly; that was too often for one address against one host
+  await db.update(t.routines).set({ everyMinutes: 360 }).where(and(eq(t.routines.key, "site_health"), eq(t.routines.everyMinutes, 60)));
 }
 
 function isDue(row: typeof t.routines.$inferSelect, now = new Date()) {
@@ -235,6 +237,7 @@ export function startScheduler() {
   if (started || process.env.PEARL_DISABLE_ROUTINES === "1") return;
   started = true;
   void clearInterrupted().catch(() => {});
+  void forgetMassFailures().catch(() => {});
   const tick = async () => {
     try {
       await ensureRoutines();

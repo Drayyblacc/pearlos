@@ -19,7 +19,7 @@ export async function addMonitor(fd: FormData) {
   await checkMonitor(m);
   // the first full look happens straight away so the site's page is not empty
   const [saved] = await db.select().from(t.monitors).where(eq(t.monitors.id, m.id));
-  await deepCheck(saved, { exposure: true }).catch(() => {});
+  await deepCheck(saved).catch(() => {});
   revalidatePath("/monitors");
 }
 
@@ -35,7 +35,7 @@ export async function saveMonitor(fd: FormData) {
   revalidatePath(`/monitors/${id}`);
 }
 
-/** Runs the full health and security check now, including the daily look for exposed files. */
+/** Runs the full health and security check now. The look for exposed files is only included when asked for by name. */
 export async function fullCheck(fd: FormData) {
   await requireUser("monitors");
   const id = String(fd.get("id"));
@@ -43,7 +43,7 @@ export async function fullCheck(fd: FormData) {
   if (!m) return;
   await checkMonitor(m);
   const [fresh] = await db.select().from(t.monitors).where(eq(t.monitors.id, id));
-  await deepCheck(fresh, { exposure: true }).catch(() => {});
+  await deepCheck(fresh, { exposure: fd.get("exposure") === "1" }).catch(() => {});
   revalidatePath(`/monitors/${id}`);
   revalidatePath("/monitors");
 }

@@ -76,9 +76,14 @@ export async function closeIncident(monitorId: string, key: string) {
 }
 
 /** One check. A failure is retried once after 10 seconds before the site is called down, so a single blip does not wake you up. */
-export async function checkMonitor(m: Monitor) {
+type Probe = Awaited<ReturnType<typeof probe>>;
+async function probeTwice(m: Monitor) {
   let res = await probe(m.url);
   if (!res.ok && m.status !== "down") { await wait(10_000); res = await probe(m.url); }
+  return res;
+}
+export async function checkMonitor(m: Monitor, given?: Probe) {
+  const res = given ?? (await probeTwice(m));
   await db.insert(t.monitorChecks).values({ monitorId: m.id, ok: res.ok, code: res.code, ms: res.ms, error: res.error });
   const now = new Date();
   const when = now.toLocaleString("en-GB", { timeZone: "Europe/London" });
@@ -103,16 +108,79 @@ export async function checkMonitor(m: Monitor) {
   return res;
 }
 
+/**
+ * When most sites fail in the same round, the sites are not the problem: this computer is.
+ * Either its internet is down or the host has blocked its address. Nothing is marked down while that lasts.
+ */
+const BLOCK_KEY = "monitor_block";
+export async function monitoringBlocked(): Promise<{ since: string; failing: number; of: number; reason: string } | null> {
+  const [row] = await db.select().from(t.settings).where(eq(t.settings.key, BLOCK_KEY));
+  return (row?.value as { since: string; failing: number; of: number; reason: string } | undefined) ?? null;
+}
+
+let uptimeRunning = false;
 export async function runUptime() {
+  if (uptimeRunning) return "The previous check is still running";
+  uptimeRunning = true;
+  try { return await uptimeRound(); } finally { uptimeRunning = false; }
+}
+let sampleAt = 0;
+async function uptimeRound() {
   const all = await db.select().from(t.monitors).where(eq(t.monitors.enabled, true));
-  const results: boolean[] = [];
-  for (let i = 0; i < all.length; i += 6) {
-    const batch = await Promise.all(all.slice(i, i + 6).map((m) => checkMonitor(m).then((r) => r.ok)));
-    results.push(...batch);
+  const blockedNow = await monitoringBlocked();
+  if (blockedNow && all.length >= 5) {
+    // while cut off, only a handful of sites are tried each round, so a block is not kept alive by our own checking
+    const sample = Array.from({ length: 5 }, (_, i) => all[(sampleAt + i) % all.length]); sampleAt = (sampleAt + 5) % all.length;
+    const ok = (await Promise.all(sample.map((m) => probe(m.url)))).filter((r) => r.ok).length;
+    if (ok < 3) return `Still cut off: ${5 - ok} of 5 sample sites did not answer. Nothing is marked down`;
   }
+  const probed: { m: Monitor; res: Probe }[] = [];
+  // three at a time with a short pause: gentle on a host that serves all of them from one front door
+  for (let i = 0; i < all.length; i += 3) { probed.push(...(await Promise.all(all.slice(i, i + 3).map(async (m) => ({ m, res: await probeTwice(m) }))))); await wait(Number(process.env.PEARL_UPTIME_GAP ?? 400)); }
   await db.delete(t.monitorChecks).where(lt(t.monitorChecks.at, new Date(Date.now() - 35 * 864e5)));
-  const down = results.filter((x) => !x).length;
-  return `${all.length} sites checked, ${down} down`;
+  const wasUp = probed.filter((p) => p.m.status !== "down"), newlyFailing = wasUp.filter((p) => !p.res.ok);
+  const failing = probed.filter((p) => !p.res.ok).length;
+  const before = await monitoringBlocked();
+  // most of the sites that were fine a moment ago all fail together, or the earlier block is still on
+  const mass = (wasUp.length >= 5 && newlyFailing.length / wasUp.length >= 0.6) || (!!before && probed.length >= 5 && failing / probed.length >= 0.6);
+  if (mass) {
+    const kinds = probed.filter((p) => !p.res.ok).map((p) => (p.res.code === 403 ? "refused (403)" : /answer|TIMEDOUT|timed out/i.test(p.res.error ?? "") ? "no answer" : "failed"));
+    const reason = kinds.filter((k) => k !== "failed").length >= kinds.length / 2 ? "The host is refusing or ignoring requests from this computer's internet address" : "This computer could not reach most sites";
+    if (!before) {
+      await db.insert(t.settings).values({ key: BLOCK_KEY, value: { since: new Date().toISOString(), failing, of: probed.length, reason } }).onConflictDoUpdate({ target: t.settings.key, set: { value: { since: new Date().toISOString(), failing, of: probed.length, reason } } });
+      await logActivity({ actorType: "SYSTEM", action: "blocked", entity: "monitor", summary: `Monitoring paused itself: ${failing} of ${probed.length} sites failed in the same check. ${reason}.` });
+      await notify("Monitoring cannot reach your sites", `${failing} of ${probed.length} sites failed in the same check. ${reason}. The sites themselves are probably fine: check one from your phone on mobile data. Nothing has been marked as down.`);
+    }
+    return `${failing} of ${probed.length} sites failed together, so nothing was marked down: ${reason}`;
+  }
+  if (before) {
+    await db.delete(t.settings).where(eq(t.settings.key, BLOCK_KEY));
+    await logActivity({ actorType: "SYSTEM", action: "unblocked", entity: "monitor", summary: "Monitoring can reach the sites again" });
+    await notify("Monitoring can reach your sites again", `Checks are working again after being blocked since ${new Date(before.since).toLocaleString("en-GB", { timeZone: "Europe/London" })}.`);
+  }
+  for (const p of probed) await checkMonitor(p.m, p.res);
+  return `${all.length} sites checked, ${failing} down`;
+}
+
+/**
+ * Removes outages that were never real: rounds where most sites failed at the same moment, which is this computer
+ * being cut off or blocked, not the sites going down. Run at start up, so uptime figures and history stay honest.
+ */
+export async function forgetMassFailures() {
+  const rounds = (await db.execute(sql`select date_trunc('hour', at) + floor(extract(minute from at) / 5) * interval '5 minutes' as slot, count(*)::int as n, count(*) filter (where not ok)::int as bad
+    from monitor_checks where at > now() - interval '35 days' group by 1 having count(*) >= 5 and count(*) filter (where not ok)::float / count(*) >= 0.6`)) as unknown as { slot: string }[];
+  if (!rounds.length) return 0;
+  let removed = 0;
+  for (const r of rounds) {
+    const from = new Date(r.slot).toISOString(), to = new Date(new Date(r.slot).getTime() + 5 * 60_000).toISOString();
+    await db.execute(sql`delete from monitor_checks where not ok and at >= ${from}::timestamptz and at < ${to}::timestamptz`);
+    const gone = (await db.execute(sql`delete from monitor_incidents where kind = 'down' and started_at >= ${from}::timestamptz - interval '1 minute' and started_at < ${to}::timestamptz + interval '1 minute' returning monitor_id, ended_at`)) as unknown as { monitor_id: string; ended_at: string | null }[];
+    removed += gone.length;
+    const stillOpen = gone.filter((g) => !g.ended_at).map((g) => g.monitor_id);
+    for (const id of stillOpen) await db.update(t.monitors).set({ status: "up", downSince: null, lastError: null }).where(eq(t.monitors.id, id));
+  }
+  if (removed) await logActivity({ actorType: "SYSTEM", action: "cleanup", entity: "monitor", summary: `Removed ${removed} outages that were not real: most sites failed in the same check, which means this computer was cut off or blocked, not that the sites went down` });
+  return removed;
 }
 
 function certExpiry(host: string, port = 443): Promise<Date | null> {
