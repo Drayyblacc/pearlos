@@ -4,7 +4,7 @@ import { canOpen } from "@/lib/permissions";
 import { runAgent } from "@/lib/ai/agent";
 import type { Provider } from "@/lib/ai/providers";
 
-export const maxDuration = 300;
+export const maxDuration = 600;
 
 export async function POST(req: Request) {
   const user = await currentUser();

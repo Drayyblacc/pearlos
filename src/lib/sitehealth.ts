@@ -81,7 +81,7 @@ async function peek(base: URL, path: string) {
   } catch { return null; }
 }
 
-const DEFACED = /\b(hacked by|defaced by|owned by [a-z0-9_]{3,}|pwn(?:e)?d by|h4ck(?:ed)?|was here\b.{0,20}(?:hack|team|crew)|your security is|site has been hacked)\b/i;
+const DEFACED = /\b(hacked by|defaced by|pwn(?:e)?d by|h4ck(?:ed)? by|greetz to|cyber (?:army|team|caliphate)|site has been hacked|was here\b.{0,20}(?:hack|team|crew))\b/i;
 const SPAM = /\b(viagra|cialis|levitra|slot gacor|situs judi|judi online|togel|bandar bola|agen slot|poker online|casino bonus|payday loans?|replica (?:watches|bags)|buy essay|escort service|xxx videos?)\b/gi;
 const CHALLENGE = /(Just a moment\.\.\.|Checking your browser before accessing|Attention Required! \| Cloudflare|DDoS protection by|cf-browser-verification|Verifying you are human)/i;
 
@@ -125,14 +125,25 @@ export async function deepCheck(m: Monitor, opts: { exposure?: boolean } = {}) {
     add("no-https", "warning", "The site is monitored over plain http", "Use the https address. Without https, visitors' details can be read and changed on the way.");
   }
 
+  const sslBad = findings.find((f) => f.id === "ssl-untrusted");
+  if (sslBad) await openIncident(m, { key: "ssl", kind: "ssl", severity: "critical", title: sslBad.title, detail: sslBad.fix });
+  else if (conn?.cert) await closeIncident(m.id, "ssl");
+
   // ---- the page itself
   let page: Awaited<ReturnType<typeof get>> | null = null;
   try { page = await get(m.url); } catch { /* the uptime check reports outages; nothing more to learn here */ }
   if (!page) {
-    await db.update(t.monitors).set({ ...update, findings, grade: gradeOf(findings) }).where(eq(t.monitors.id, m.id));
+    // the site could not be read, so everything learned last time stays; only the certificate answer is fresh
+    const kept = [...findings, ...(m.findings ?? []).filter((f) => f.id !== "ssl-untrusted" && f.id !== "no-https")];
+    await db.update(t.monitors).set({ ...update, findings: kept, grade: gradeOf(kept) }).where(eq(t.monitors.id, m.id));
     return { ok: false, note: "page did not load" };
   }
   const { r, body, finalUrl } = page;
+  if (!r.ok) {
+    // an error page says nothing about the real site, so the last good answers are kept
+    await db.update(t.monitors).set(update).where(eq(t.monitors.id, m.id));
+    return { ok: false, note: `HTTP ${r.status}` };
+  }
   const h = r.headers;
   if (conn) update.timing = { dns: conn.dns, connect: conn.connect, tls: conn.tls, ttfb: page.ttfb, total: page.total };
   update.finalUrl = finalUrl.toString();
@@ -141,6 +152,11 @@ export async function deepCheck(m: Monitor, opts: { exposure?: boolean } = {}) {
   const home = baseDomain(u.hostname), landed = baseDomain(finalUrl.hostname);
   if (landed !== home) await openIncident(m, { key: "redirect", kind: "redirect", severity: "critical", title: `Visitors are being sent to ${finalUrl.hostname}`, detail: `Opening ${m.url} now ends up at ${finalUrl.toString()}. If you did not set this up, the site or its DNS has been tampered with (a common result of a hacked .htaccess or plugin).` });
   else await closeIncident(m.id, "redirect");
+  if (landed !== home) {
+    // what follows would describe the other site, not this one
+    await db.update(t.monitors).set(update).where(eq(t.monitors.id, m.id));
+    return { ok: false, note: "redirected elsewhere" };
+  }
 
   const lower = body.toLowerCase();
   const isHtml = /html/.test(h.get("content-type") ?? "") || lower.includes("<html");
@@ -149,13 +165,20 @@ export async function deepCheck(m: Monitor, opts: { exposure?: boolean } = {}) {
 
   if (r.ok && isHtml) {
     // tampering
-    const defaced = (title.match(DEFACED) ?? text.slice(0, 20000).match(DEFACED))?.[0];
+    // In the title it is a clear sign. In the body it only counts on a short page or when the title changed too,
+    // so an article that merely talks about hacking does not raise the alarm.
+    const inTitle = title.match(DEFACED)?.[0];
+    const inBody = text.slice(0, 20000).match(DEFACED)?.[0];
+    const defaced = inTitle ?? (inBody && (text.length < 4000 || (!!m.title && title !== m.title)) ? inBody : undefined);
     if (defaced) await openIncident(m, { key: "defaced", kind: "defaced", severity: "critical", title: "The page looks defaced", detail: `The page now contains "${defaced}". Page title: "${title}". Open the site in a private window and check it. If it is defaced: take a copy for evidence, restore the last clean backup, change every password, and update all plugins and themes.` });
     else await closeIncident(m.id, "defaced");
 
     const spam = [...new Set((body.match(SPAM) ?? []).map((x) => x.toLowerCase()))];
     if (spam.length >= 2 || (spam.length === 1 && (body.match(SPAM) ?? []).length >= 3))
-      await openIncident(m, { key: "spam", kind: "spam", severity: "critical", title: "Spam words have appeared on the page", detail: `Found: ${spam.slice(0, 6).join(", ")}. Injected gambling or pharmacy text and links is the most common sign of a hacked site, often hidden from normal visitors. Run the malware scan in 20i and check recently changed files.` });
+      await openIncident(m, m.deepCheckedAt
+        ? { key: "spam", kind: "spam", severity: "critical", title: "Spam words have appeared on the page", detail: `Found: ${spam.slice(0, 6).join(", ")}. Injected gambling or pharmacy text and links is the most common sign of a hacked site, often hidden from normal visitors. Run the malware scan in 20i and check recently changed files.` }
+        // already there the first time the site was looked at: it may be the site's real business, so it is a warning, not an alarm
+        : { key: "spam", kind: "spam", severity: "warning", title: "The page contains words often used in spam", detail: `Found: ${spam.slice(0, 6).join(", ")}. They were there when monitoring started. Ignore this if it is the site's real subject. If it is not, the site may already be hacked: run the malware scan in 20i.` });
     else await closeIncident(m.id, "spam");
 
     if (CHALLENGE.test(body)) await openIncident(m, { key: "challenge", kind: "challenge", severity: "info", title: "Visitors see a security challenge page", detail: "The site is showing a 'checking your browser' page before the real one. This is switched on by a firewall such as Cloudflare, usually during an attack or with strict settings." });
@@ -244,9 +267,6 @@ export async function deepCheck(m: Monitor, opts: { exposure?: boolean } = {}) {
     for (const f of nowCrit) await openIncident(m, { key: `exposed:${f.id}`, kind: "exposed", severity: "critical", title: f.title, detail: f.fix });
     for (const f of prior.filter((p) => p.level === "critical" && !nowCrit.some((n) => n.id === p.id))) await closeIncident(m.id, `exposed:${f.id}`);
   }
-  if (findings.some((f) => f.id === "ssl-untrusted")) await openIncident(m, { key: "ssl", kind: "ssl", severity: "critical", title: findings.find((f) => f.id === "ssl-untrusted")!.title, detail: findings.find((f) => f.id === "ssl-untrusted")!.fix });
-  else if (conn?.cert) await closeIncident(m.id, "ssl");
-
   const order = { critical: 0, warning: 1, info: 2 };
   findings.sort((a, b) => order[a.level] - order[b.level]);
   await db.update(t.monitors).set({ ...update, findings, grade: gradeOf(findings) }).where(eq(t.monitors.id, m.id));

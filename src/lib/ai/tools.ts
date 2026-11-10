@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, ilike, inArray, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import type { User } from "@/db/schema";
 import { canOpen, type Module } from "@/lib/permissions";
@@ -214,9 +214,21 @@ const TOOLS: Tool[] = [
   },
   {
     name: "website_status", module: "monitors",
-    description: "Status of monitored websites: up or down, response time, SSL expiry.",
-    parameters: { type: "object", properties: {} },
-    run: async () => db.select({ name: t.monitors.name, url: t.monitors.url, status: t.monitors.status, ms: t.monitors.lastMs, error: t.monitors.lastError, downSince: t.monitors.downSince, sslExpires: t.monitors.sslExpiresAt }).from(t.monitors).where(eq(t.monitors.enabled, true)),
+    description: "Monitored websites: up or down, response time, SSL expiry, security grade, open problems, and the history of outages and incidents (when each started, ended, and why). Pass site to narrow to one website and days to set how far back to look.",
+    parameters: { type: "object", properties: { site: { type: "string", description: "part of the site name or address" }, days: { type: "number", description: "how far back to list incidents, default 30" } } },
+    run: async ({ site, days }) => {
+      const all = await db.select().from(t.monitors).where(eq(t.monitors.enabled, true));
+      const q = site ? String(site).toLowerCase() : "";
+      const picked = q ? all.filter((m) => m.name.toLowerCase().includes(q) || m.url.toLowerCase().includes(q)) : all;
+      const since = new Date(Date.now() - Math.max(1, Math.min(365, Number(days) || 30)) * 864e5);
+      const inc = picked.length ? await db.select().from(t.monitorIncidents).where(and(inArray(t.monitorIncidents.monitorId, picked.map((m) => m.id)), gt(t.monitorIncidents.startedAt, since))).orderBy(desc(t.monitorIncidents.startedAt)).limit(q ? 60 : 40) : [];
+      const uk = (d: Date | null) => d ? d.toLocaleString("en-GB", { timeZone: "Europe/London" }) : null;
+      return {
+        sites: picked.map((m) => ({ name: m.name, url: m.url, status: m.status, ms: m.lastMs, error: m.lastError, downSince: uk(m.downSince), sslExpires: m.sslExpiresAt, securityGrade: m.grade, toFix: q ? (m.findings ?? []).map((f) => `${f.level}: ${f.title}`) : (m.findings ?? []).filter((f) => f.level === "critical").map((f) => f.title) })),
+        incidents: inc.map((i) => ({ site: picked.find((m) => m.id === i.monitorId)?.name, kind: i.kind, severity: i.severity, what: i.title, detail: q ? i.detail : undefined, started: uk(i.startedAt), ended: i.endedAt ? uk(i.endedAt) : "still happening", minutes: Math.round(((i.endedAt?.getTime() ?? Date.now()) - i.startedAt.getTime()) / 60000) })),
+        note: "Times are UK time. Seen from outside only: blocked logins and firewall hits inside the server are not visible here.",
+      };
+    },
   },
   {
     name: "remember", module: "ai",

@@ -13,6 +13,7 @@ import { money } from "./format";
 import { runFollowUps } from "./sales";
 import { runProspecting } from "./prospecting";
 import { runCertificates, runUptime } from "./monitoring";
+import { runSiteHealth } from "./sitehealth";
 
 type Def = { key: string; name: string; description: string; everyMinutes?: number; atTime?: string; weekday?: number; run: () => Promise<string> };
 
@@ -67,6 +68,11 @@ export const ROUTINES: Def[] = [
     key: "uptime", name: "Website uptime", everyMinutes: 5,
     description: "Checks every monitored website. Alerts you when one goes down and when it comes back.",
     run: runUptime,
+  },
+  {
+    key: "site_health", name: "Website health and security", everyMinutes: 60,
+    description: "A full look at every monitored website: speed of each stage, where the name points, the certificate, signs of tampering (defacement, spam, redirects, new outside scripts), files left exposed, and missing browser protections. Serious findings are sent as alerts.",
+    run: runSiteHealth,
   },
   {
     key: "certificates", name: "SSL certificates", atTime: "06:00",

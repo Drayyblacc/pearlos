@@ -5,6 +5,7 @@ import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { checkMonitor, importFrom20i } from "@/lib/monitoring";
+import { deepCheck } from "@/lib/sitehealth";
 import { str } from "@/lib/format";
 
 export async function addMonitor(fd: FormData) {
@@ -16,6 +17,34 @@ export async function addMonitor(fd: FormData) {
   const [m] = await db.insert(t.monitors).values({ url, name: str(fd.get("name")) ?? new URL(url).hostname, clientId: str(fd.get("clientId")), isPublic: fd.get("isPublic") === "on" }).returning();
   await logActivity({ userId: user.id, action: "create", entity: "monitor", entityId: m.id, summary: `${user.name} started monitoring ${m.url}` });
   await checkMonitor(m);
+  // the first full look happens straight away so the site's page is not empty
+  const [saved] = await db.select().from(t.monitors).where(eq(t.monitors.id, m.id));
+  await deepCheck(saved, { exposure: true }).catch(() => {});
+  revalidatePath("/monitors");
+}
+
+/** Per site settings: the text that must be on the page, and what counts as slow. */
+export async function saveMonitor(fd: FormData) {
+  const user = await requireUser("monitors");
+  const id = String(fd.get("id"));
+  const [m] = await db.select().from(t.monitors).where(eq(t.monitors.id, id));
+  if (!m) return;
+  const slow = Math.max(0.5, Math.min(30, Number(fd.get("slow")) || 4));
+  await db.update(t.monitors).set({ name: str(fd.get("name")) ?? m.name, keyword: str(fd.get("keyword"))?.slice(0, 120) ?? null, slowMs: Math.round(slow * 1000) }).where(eq(t.monitors.id, id));
+  await logActivity({ userId: user.id, action: "update", entity: "monitor", entityId: id, summary: `${user.name} changed the monitoring settings for ${m.name}` });
+  revalidatePath(`/monitors/${id}`);
+}
+
+/** Runs the full health and security check now, including the daily look for exposed files. */
+export async function fullCheck(fd: FormData) {
+  await requireUser("monitors");
+  const id = String(fd.get("id"));
+  const [m] = await db.select().from(t.monitors).where(eq(t.monitors.id, id));
+  if (!m) return;
+  await checkMonitor(m);
+  const [fresh] = await db.select().from(t.monitors).where(eq(t.monitors.id, id));
+  await deepCheck(fresh, { exposure: true }).catch(() => {});
+  revalidatePath(`/monitors/${id}`);
   revalidatePath("/monitors");
 }
 
