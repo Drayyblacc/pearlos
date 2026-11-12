@@ -11,7 +11,7 @@ rm -f "$OUT"
 ( umask 077
   COPYFILE_DISABLE=1 tar czf "$OUT" \
     --exclude ./node_modules --exclude ./.next --exclude ./.local --exclude ./.update \
-    --exclude ./backups --exclude ./.env --exclude './*.tgz' . )
+    --exclude ./backups --exclude ./.env --exclude './*.tgz' --exclude './*.tar.gz' . )
 rm -rf .move
 SIZE=$(du -h "$OUT" | cut -f1)
 echo
