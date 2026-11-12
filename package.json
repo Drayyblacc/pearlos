@@ -11,7 +11,9 @@
     "db:migrate": "node scripts/migrate.mjs",
     "seed:demo": "tsx scripts/seed_demo.ts",
     "typecheck": "tsc --noEmit",
-    "local": "node scripts/local.mjs"
+    "local": "node scripts/local.mjs",
+    "move": "sh scripts/pack-move.sh",
+    "server": "sh scripts/server.sh"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",

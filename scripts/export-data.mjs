@@ -1,7 +1,8 @@
 // Saves everything in this computer's Pearl OS database into one file, ready to move to the home server.
-//   node scripts/export-data.mjs
+//   node scripts/export-data.mjs              for a move: writes ./.move/data.ndjson.gz and ./.move/secret
+//   node scripts/export-data.mjs --out FILE   for a backup: writes only that one file
 // Pearl OS must be running here (npm run local) so the database is up. Nothing is changed, it only reads.
-// Writes ./.move/data.ndjson.gz and ./.move/secret (the key that unlocks your saved API keys and mailbox passwords).
+// The secret is the key that unlocks your saved API keys and mailbox passwords.
 import postgres from "postgres";
 import { createGzip } from "node:zlib";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from "node:fs";
@@ -10,7 +11,10 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 
 const root = process.cwd();
-const url = process.env.DATABASE_URL || `postgresql://pearl:pearl@localhost:${process.env.PEARL_DB_PORT || 54329}/pearl`;
+const outArg = process.argv.includes("--out") ? process.argv[process.argv.indexOf("--out") + 1] : null;
+let dbPort = process.env.PEARL_DB_PORT || 54329;
+try { dbPort = JSON.parse(readFileSync(join(root, ".local", "running.json"), "utf8")).dbPort || dbPort; } catch { /* not running through local.mjs */ }
+const url = process.env.DATABASE_URL || `postgresql://pearl:pearl@localhost:${dbPort}/pearl`;
 const sql = postgres(url, { max: 1, onnotice: () => {}, connect_timeout: 5 });
 
 try { await sql`select 1`; } catch {
@@ -20,8 +24,8 @@ try { await sql`select 1`; } catch {
 }
 
 const out = join(root, ".move");
-mkdirSync(out, { recursive: true, mode: 0o700 });
-const file = join(out, "data.ndjson.gz");
+if (!outArg) mkdirSync(out, { recursive: true, mode: 0o700 });
+const file = outArg || join(out, "data.ndjson.gz");
 const gz = createGzip({ level: 6 });
 const sink = createWriteStream(file, { mode: 0o600 });
 gz.pipe(sink);
@@ -47,6 +51,9 @@ gz.end();
 await once(sink, "close");
 await sql.end();
 
+const total = Object.values(counts).reduce((a, b) => a + b, 0);
+if (outArg) { console.log(`${total} rows from ${Object.keys(counts).length} tables`); process.exit(0); }
+
 // the secret that encrypts saved keys: without it they would all have to be typed in again on the server
 const secretFile = join(root, ".local", "secret");
 const secret = (process.env.SESSION_SECRET || (existsSync(secretFile) ? readFileSync(secretFile, "utf8") : "")).trim();
@@ -55,5 +62,4 @@ else console.warn("No secret found in .local/secret. Saved keys and mailbox pass
 // so the server knows where the local models live
 writeFileSync(join(out, "from"), hostname().replace(/\.local$/i, "") + "\n");
 
-const total = Object.values(counts).reduce((a, b) => a + b, 0);
 console.log(`Saved ${total} rows from ${Object.keys(counts).length} tables to .move/data.ndjson.gz`);

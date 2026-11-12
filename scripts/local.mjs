@@ -1,10 +1,12 @@
 // Runs the whole app on this computer with its own built in database.
 //   npm run local            start (builds the first time)
 //   npm run local -- --build rebuild after code changes
+//   node scripts/local.mjs --prepare                 set up the database and build, then stop (used by the installer)
+//   node scripts/local.mjs --import FILE [--replace] load a data file made by export-data.mjs, then stop
 // Opens on port 4600, or the next free one. Data lives in ./.local and survives restarts. Stop with Ctrl+C.
 import EmbeddedPostgres from "embedded-postgres";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, statSync, readdirSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import net from "node:net";
@@ -18,7 +20,17 @@ if (Number(process.versions.node.split(".")[0]) < 20) {
 const free = (port) => new Promise((res) => { const srv = net.createServer().once("error", () => res(false)).once("listening", () => srv.close(() => res(true))).listen(port); });
 async function findPort(start) { for (let p = start; p < start + 50; p++) if (await free(p)) return p; throw new Error("No free port found"); }
 
+// the database helper prints a long warning whenever this script exits on purpose; it means nothing here
+for (const stream of [process.stdout, process.stderr]) {
+  const write = stream.write.bind(stream);
+  stream.write = (chunk, ...rest) => (String(chunk).includes("SYNCHRONOUS TERMINATION NOTICE") ? true : write(chunk, ...rest));
+}
+
 const root = process.cwd();
+const args = process.argv.slice(2);
+const importFile = args.includes("--import") ? args[args.indexOf("--import") + 1] : null;
+const prepareOnly = args.includes("--prepare");
+if (args.includes("--import") && (!importFile || !existsSync(importFile))) { console.error(`Cannot find the data file ${importFile ?? ""}.`); process.exit(1); }
 const dir = join(root, ".local");
 const dataDir = join(dir, "pgdata");
 const PORT = await findPort(Number(process.env.PORT || 4600));
@@ -61,7 +73,8 @@ const env = {
   ...process.env,
   DATABASE_URL: `postgresql://pearl:pearl@localhost:${DB_PORT}/pearl`,
   SESSION_SECRET: process.env.SESSION_SECRET || secret,
-  APP_URL: `http://localhost:${PORT}`,
+  // the address people type to reach it; set APP_URL when it runs as a server for other devices
+  APP_URL: process.env.APP_URL || `http://localhost:${PORT}`,
   PORT: String(PORT),
   NODE_ENV: "production",
 };
@@ -69,19 +82,40 @@ const env = {
 const run = (args) => spawnSync(process.execPath, args, { stdio: "inherit", env });
 if (run(["scripts/migrate.mjs"]).status !== 0) { await pg.stop(); process.exit(1); }
 
+if (importFile) {
+  const ok = run(["scripts/import-data.mjs", importFile, ...(args.includes("--replace") ? ["--replace"] : [])]).status === 0;
+  if (!prepareOnly || !ok) { await pg.stop(); process.exit(ok ? 0 : 1); }
+}
+
 const nextBin = join(root, "node_modules", "next", "dist", "bin", "next");
 // rebuild automatically when the code is newer than the last build
 const newest = (d) => readdirSync(d, { withFileTypes: true }).reduce((m, e) => Math.max(m, e.isDirectory() ? newest(join(d, e.name)) : statSync(join(d, e.name)).mtimeMs), 0);
 const buildId = join(root, ".next", "BUILD_ID");
 const stale = !existsSync(buildId) || Math.max(newest(join(root, "src")), statSync(join(root, "package.json")).mtimeMs) > statSync(buildId).mtimeMs;
-if (stale || process.argv.includes("--build")) {
+// as a service the build is done by "npm run server update", so a broken build can never take a running copy down
+const skipBuild = process.env.PEARL_NO_BUILD === "1" && existsSync(buildId) && !prepareOnly;
+if (!skipBuild && (stale || process.argv.includes("--build"))) {
   console.log("Building the app, this takes a minute or two...");
-  if (run([nextBin, "build"]).status !== 0) { console.error("\nThe build failed. Copy the red text above and send it over."); await pg.stop(); process.exit(1); }
+  // checking the whole codebase needs more memory than Node allows itself by default on smaller machines
+  const roomy = { ...env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=4096`.trim() };
+  if (spawnSync(process.execPath, [nextBin, "build"], { stdio: "inherit", env: roomy }).status !== 0) { console.error("\nThe build failed. Copy the red text above and send it over."); await pg.stop(); process.exit(1); }
 }
 
-console.log(`\n  Pearl OS is running at http://localhost:${PORT}\n  Press Ctrl+C to stop.\n`);
+if (prepareOnly) { await pg.stop(); console.log("Ready."); process.exit(0); }
+
+// lets the backup and export scripts find the running database
+const runFile = join(dir, "running.json");
+writeFileSync(runFile, JSON.stringify({ pid: process.pid, port: PORT, dbPort: DB_PORT, url: env.APP_URL, since: new Date().toISOString() }));
+const forget = () => { try { rmSync(runFile); } catch { /* already gone */ } };
+
+// a host computer must not doze off: hold the Mac awake for as long as this process lives (mains power only)
+if (process.platform === "darwin" && process.env.PEARL_STAY_AWAKE === "1") {
+  try { spawn("/usr/bin/caffeinate", ["-s", "-w", String(process.pid)], { stdio: "ignore" }).on("error", () => {}); } catch { /* carry on without it */ }
+}
+
+console.log(`\n  Pearl OS is running at ${env.APP_URL}\n  Press Ctrl+C to stop.\n`);
 const app = spawn(process.execPath, [nextBin, "start", "-p", String(PORT)], { stdio: "inherit", env });
-const stop = async () => { app.kill("SIGTERM"); await pg.stop().catch(() => {}); process.exit(0); };
+const stop = async () => { forget(); app.kill("SIGTERM"); await pg.stop().catch(() => {}); process.exit(0); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
-app.on("exit", async () => { await pg.stop().catch(() => {}); process.exit(0); });
+app.on("exit", async () => { forget(); await pg.stop().catch(() => {}); process.exit(0); });

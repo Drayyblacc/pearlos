@@ -98,6 +98,51 @@ cd /opt/pearlos && git pull && docker compose up -d --build
 
 Database changes are applied automatically when the app starts.
 
+## Host it on a Mac at home
+
+A Mac that stays switched on (a Mac mini is ideal) can host Pearl OS for the whole team with no hosting bill. It runs the app, the database and, if you use them, the local AI models.
+
+**Moving from the computer you tried it on**
+
+1. On the old computer, with Pearl OS running, open a second Terminal window in the Pearl OS folder and run `npm run move`. It makes one file, `PearlOSmove.tgz`, in your home folder: the code, all your data and the secret that unlocks your saved keys. Treat that file like a password.
+2. Send the file to the Mac that will host it (AirDrop is fine).
+3. On that Mac, install Node (the LTS installer from nodejs.org), then paste into Terminal:
+   `mkdir -p ~/PearlOS && tar xzf ~/Downloads/PearlOSmove.tgz -C ~/PearlOS && cd ~/PearlOS && sh scripts/install-mac.sh`
+4. Stop Pearl OS on the old computer (Ctrl+C) and leave it stopped, so two copies never check your sites or answer your mail at once. Keep its folder until you are happy with the new one.
+
+The installer loads your data, builds the app, and sets it to start whenever you log in to the Mac and to keep the Mac awake. It prints the address the rest of your devices use, like `http://macmini.local:4600`. Everyone signs in with the same email and password as before, and every saved key carries over.
+
+Starting fresh instead of moving? Put the code in `~/PearlOS` and run `sh scripts/install-mac.sh`.
+
+**Looking after it**
+
+| Command | What it does |
+|---|---|
+| `npm run server status` | Is it running, at what address, when was the last backup |
+| `npm run server restart` | Stop and start again |
+| `npm run server logs` | The last lines it wrote |
+| `npm run server update` | After new code arrives: builds it, then switches over. If the build fails the previous version keeps running |
+| `npm run server restore FILE` | Replaces everything with a backup file |
+
+**Backups**
+
+Every night at 03:15 the whole database is saved to one file in the `backups` folder and two weeks are kept. See them, or run one by hand, in Settings, Backups. You are alerted if a backup fails.
+
+A backup on the same disk does not survive that disk failing. To send a copy to a second computer each night (any Mac or Linux machine you can log in to), run once on the host:
+`sh scripts/backup-copy-setup.sh you@othercomputer.local`
+then paste the line it prints into Settings, Backups. The secret travels with the copy, because saved keys inside a backup cannot be unlocked without it.
+
+To restore onto a new machine: install as above, copy the `secret` file from the backup folder to `.local/secret`, then `npm run server restore backups/THEFILE`.
+
+**Two settings on the Mac that only you can change**
+
+- System Settings, Energy: turn on "Start up automatically after a power failure".
+- System Settings, Users and Groups: "Automatically log in as" your user, so Pearl OS returns after a restart with nobody at the keyboard. This needs FileVault off. With FileVault on, Pearl OS starts only once someone logs in after a restart.
+
+**Local models on the same Mac**
+
+Install Ollama on the host and leave Local AI address empty in Settings. From the home network only the host talks to Ollama, so nothing needs opening up.
+
 ## Try it on your own computer
 
 All API keys and connections are set inside the app under Settings, Connections. A .env file is optional.

@@ -12,6 +12,8 @@ export type AppSettings = {
   aiWeeklyBudget: number;
   prospecting: { queries: string[]; perRun: number; offer: string; exclude: string[] };
   alerts: { telegram: boolean; whatsapp: boolean; email: boolean; emailTo: string; emailFromAccountId: string };
+  // a second computer that receives a copy of each nightly backup, as user@computer:folder
+  backup?: { copyTo: string };
   agent: {
     // instructions the inbox agent follows when it sorts mail and drafts replies
     instructions: string;

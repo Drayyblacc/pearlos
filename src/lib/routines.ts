@@ -1,4 +1,5 @@
 import "server-only";
+import { runBackup } from "./backup";
 import { and, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { logActivity } from "./log";
@@ -85,6 +86,11 @@ export const ROUTINES: Def[] = [
     key: "site_maintenance", name: "Site maintenance check (20i)", atTime: "05:30",
     description: "Reads every hosting package: WordPress, plugin and theme versions, core files, PHP and Force HTTPS. Proposes the changes worth making. Nothing is changed until you approve it on the Maintenance page.",
     run: scanSites,
+  },
+  {
+    key: "backup", name: "Backup", atTime: "03:15",
+    description: "Saves the whole database to one file in the backups folder, keeps two weeks of them, and sends a copy to a second computer when one is set in Settings. You are alerted if it fails.",
+    run: runBackup,
   },
   {
     key: "certificates", name: "SSL certificates", atTime: "06:00",

@@ -9,6 +9,11 @@ import { modelOptions } from "@/lib/chatdata";
 import { PageHead, Field } from "@/components/ui";
 import { OwnPasswordForm } from "@/components/TeamForms";
 import { TwoStep } from "@/components/TwoStep";
+import { BackupCard } from "@/components/BackupCard";
+import { backupDir, listBackups } from "@/lib/backup";
+import { db, t } from "@/db";
+import { eq } from "drizzle-orm";
+import { dateTime } from "@/lib/format";
 
 export default async function SettingsPage() {
   const user = await requireUser("settings");
@@ -18,6 +23,8 @@ export default async function SettingsPage() {
   const boxes = (await myMailAccounts(user)).map((a) => ({ id: a.id, email: a.email })); // never other people's personal mailboxes
   const models = await modelOptions((["ollama", "anthropic", "openrouter"] as const).filter((p) => s.ai.enabled[p]));
   const appUrl = process.env.APP_URL ?? "";
+  const backups = user.role === "OWNER" ? (await listBackups()).slice(0, 5).map((b) => ({ name: b.name, size: b.size > 1e6 ? `${(b.size / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b.size / 1e3))} KB`, when: dateTime(b.at) })) : [];
+  const [backupRun] = user.role === "OWNER" ? await db.select().from(t.routines).where(eq(t.routines.key, "backup")) : [];
   const f = (n: SecretName, secret = true) => ({ name: n, label: SECRET_FIELDS[n].label, hint: SECRET_FIELDS[n].hint, secret, status: status[n] });
   const groups = [
     { id: "anthropic", title: "Claude (paid)", note: "Best quality. Pay per use.", fields: [f("ANTHROPIC_API_KEY"), f("ANTHROPIC_WORKSPACE_ID", false)] },
@@ -138,6 +145,11 @@ export default async function SettingsPage() {
       </form>
       <div className="card" style={{ marginTop: 16 }}><div className="card-head"><span className="h2">My password</span></div><OwnPasswordForm /></div>
       <div className="card" style={{ marginTop: 16 }}><div className="card-head"><span className="h2">Two step sign in</span><span className="faint">a code from your phone as well as your password</span></div><TwoStep enabled={user.totpEnabled} backupLeft={user.totpBackup.length} /></div>
+      {user.role === "OWNER" && (
+        <div className="card" style={{ marginTop: 16 }}><div className="card-head"><span className="h2">Backups</span></div>
+          <BackupCard copyTo={s.backup?.copyTo ?? ""} items={backups} folder={backupDir()} last={backupRun?.lastRunAt ? `${dateTime(backupRun.lastRunAt)}. ${backupRun.lastResult ?? ""}` : ""} lastOk={backupRun?.lastStatus !== "error"} />
+        </div>
+      )}
     </>
   );
 }

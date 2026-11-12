@@ -45,7 +45,7 @@ try {
     let name = null, batch = [], size = 0;
     const flush = async () => {
       if (!batch.length) return;
-      await tx.unsafe(`insert into "${name}" select * from jsonb_populate_recordset(null::"${name}", $1::jsonb)`, ["[" + batch.join(",") + "]"]);
+      await tx.unsafe(`insert into "${name}" select * from jsonb_populate_recordset(null::"${name}", $1::text::jsonb)`, ["[" + batch.join(",") + "]"]);
       loaded[name] = (loaded[name] || 0) + batch.length;
       batch = []; size = 0;
     };
