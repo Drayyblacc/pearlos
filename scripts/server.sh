@@ -1,5 +1,5 @@
 #!/bin/sh
-# Looks after Pearl OS on the Mac that hosts it.
+# Looks after Pearl OS on the computer that hosts it (Mac or Linux).
 #   npm run server status        is it running, and where
 #   npm run server restart       stop and start again
 #   npm run server stop | start
@@ -8,24 +8,36 @@
 #   npm run server restore FILE  replace everything with a backup file from the backups folder
 set -e
 cd "$(dirname "$0")/.."
-LABEL=os.pearl.app
-PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
-DOMAIN="gui/$(id -u)"
-[ "$(uname)" = Darwin ] || { echo "This helper is for the Mac that hosts Pearl OS."; exit 1; }
-[ -f "$PLIST" ] || { echo "Pearl OS is not set up as a service on this Mac yet. Run: sh scripts/install-mac.sh"; exit 1; }
-PORT="$(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:PORT' "$PLIST" 2>/dev/null || echo 4600)"
-up() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
-answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://localhost:$PORT/login" || true)" = 200 ]; }
-stop() { if up; then launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true; i=0; while up && [ $i -lt 30 ]; do i=$((i + 1)); sleep 1; done; sleep 2; fi; }
+if [ "$(uname)" = Darwin ]; then
+  LABEL=os.pearl.app
+  PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
+  DOMAIN="gui/$(id -u)"
+  [ -f "$PLIST" ] || { echo "Pearl OS is not set up as a service on this Mac yet. Run: sh scripts/install-mac.sh"; exit 1; }
+  setting() { /usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:$1" "$PLIST" 2>/dev/null; }
+  up() { launchctl print "$DOMAIN/$LABEL" >/dev/null 2>&1; }
+  svc_stop() { launchctl bootout "$DOMAIN/$LABEL" 2>/dev/null || true; }
+  svc_start() { launchctl bootstrap "$DOMAIN" "$PLIST"; }
+else
+  UNIT="$HOME/.config/systemd/user/pearlos.service"
+  [ -f "$UNIT" ] || { echo "Pearl OS is not set up as a service on this computer yet. Run: sh scripts/install-linux.sh"; exit 1; }
+  [ -x "$HOME/.pearl/node/bin/node" ] && PATH="$HOME/.pearl/node/bin:$PATH" && export PATH
+  setting() { sed -n "s/^Environment=$1=//p" "$UNIT" | head -1; }
+  up() { systemctl --user is-active --quiet pearlos 2>/dev/null || [ "$(systemctl --user is-active pearlos 2>/dev/null)" = activating ]; }
+  svc_stop() { systemctl --user stop pearlos 2>/dev/null || true; }
+  svc_start() { systemctl --user start pearlos; }
+fi
+PORT="$(setting PORT)"; PORT="${PORT:-4600}"
+answers() { [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://localhost:$PORT/login" 2>/dev/null || true)" = 200 ] || wget -q -T 3 -O /dev/null "http://localhost:$PORT/login" 2>/dev/null; }
+stop() { if up; then svc_stop; i=0; while up && [ $i -lt 45 ]; do i=$((i + 1)); sleep 1; done; sleep 2; fi; }
 start() {
-  up || launchctl bootstrap "$DOMAIN" "$PLIST"
-  i=0; while ! answers && [ $i -lt 40 ]; do i=$((i + 1)); sleep 3; done
-  if answers; then echo "Pearl OS is running at $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:APP_URL' "$PLIST")"; else tail -25 .local/server.log; echo; echo "It did not answer within two minutes. Send the lines above over."; exit 1; fi
+  up || svc_start
+  i=0; while ! answers && [ $i -lt 60 ]; do i=$((i + 1)); sleep 3; done
+  if answers; then echo "Pearl OS is running at $(setting APP_URL)"; else tail -25 .local/server.log; echo; echo "It did not answer within three minutes. Send the lines above over."; exit 1; fi
 }
 
 case "${1:-status}" in
   status)
-    if up && answers; then echo "Running. Address: $(/usr/libexec/PlistBuddy -c 'Print :EnvironmentVariables:APP_URL' "$PLIST")"
+    if up && answers; then echo "Running. Address: $(setting APP_URL)"
     elif up; then echo "Starting, or stuck: the service is loaded but the page does not answer. Try: npm run server logs"
     else echo "Stopped. Start it with: npm run server start"; fi
     ls -t backups/pearl_*.ndjson.gz 2>/dev/null | head -1 | sed 's/^/Latest backup: /' ;;

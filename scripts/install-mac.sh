@@ -29,7 +29,11 @@ if [ $MAC = 1 ] && launchctl print "gui/$(id -u)/$LABEL" >/dev/null 2>&1; then
 fi
 
 say "Installing the parts Pearl OS is built from (a few minutes the first time)..."
-npm install --no-audit --no-fund
+npm install --no-audit --no-fund || {
+  say "That stopped part way. Clearing the half finished install and trying once more..."
+  rm -rf node_modules
+  npm install --no-audit --no-fund
+}
 
 mkdir -p .local
 if [ -f .move/data.ndjson.gz ]; then

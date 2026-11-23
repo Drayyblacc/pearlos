@@ -139,6 +139,15 @@ To restore onto a new machine: install as above, copy the `secret` file from the
 - System Settings, Energy: turn on "Start up automatically after a power failure".
 - System Settings, Users and Groups: "Automatically log in as" your user, so Pearl OS returns after a restart with nobody at the keyboard. This needs FileVault off. With FileVault on, Pearl OS starts only once someone logs in after a restart.
 
+**A Linux computer instead of a Mac**
+
+An older laptop or small PC running Debian or Ubuntu can host Pearl OS too (not the local models, unless it has a strong graphics card). The move is the same up to step 2. Then copy the file across and install, as your normal user, not root:
+
+`scp ~/PearlOSmove.tgz you@192.168.1.50:` from the old computer, then on the Linux computer:
+`mkdir -p ~/PearlOS && tar xzf ~/PearlOSmove.tgz -C ~/PearlOS && cd ~/PearlOS && sh scripts/install-linux.sh`
+
+It fetches its own copy of Node if the system one is too old, builds, and registers a service that starts at boot. At the end it lists anything only you can do: allowing the port through a firewall, keeping a laptop awake with the lid shut, and reserving its network address in the router. The `npm run server` commands and the backups work the same way.
+
 **Local models on the same Mac**
 
 Install Ollama on the host and leave Local AI address empty in Settings. From the home network only the host talks to Ollama, so nothing needs opening up.

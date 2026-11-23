@@ -55,7 +55,12 @@ if (existsSync(lock)) {
 }
 
 const pgLog = [];
-const pg = new EmbeddedPostgres({ databaseDir: dataDir, user: "pearl", password: "pearl", port: DB_PORT, persistent: true, onLog: (m) => pgLog.push(String(m)), onError: (m) => pgLog.push(String(m)) });
+// the database keeps its socket inside this folder, not in the shared temp folder, so a leftover from another
+// user or an unclean stop can never block it; when the path is too long for a socket it listens on the network port only
+const sockDir = join(dir, "run");
+mkdirSync(sockDir, { recursive: true, mode: 0o700 });
+const sockFlag = Buffer.byteLength(sockDir) < 85 ? sockDir : "";
+const pg = new EmbeddedPostgres({ databaseDir: dataDir, user: "pearl", password: "pearl", port: DB_PORT, persistent: true, postgresFlags: ["-c", `unix_socket_directories=${sockFlag}`], onLog: (m) => pgLog.push(String(m)), onError: (m) => pgLog.push(String(m)) });
 const fresh = !existsSync(join(dataDir, "PG_VERSION"));
 try {
   if (fresh) { console.log("Setting up the local database (first run only)..."); await pg.initialise(); }
@@ -63,11 +68,12 @@ try {
 } catch (e) {
   console.error("\nThe local database would not start.");
   console.error(pgLog.slice(-8).join("\n") || String(e));
-  console.error("\nTry: close every Terminal window, open a new one, go to the Pearl Os folder and run npm run local again.");
-  console.error("If it still fails, restart the Mac once, or send this message to support.\n");
+  console.error("\nTry: close every Terminal window, open a new one, go to the Pearl OS folder and start it again.");
+  console.error("If it still fails, restart this computer once, or send this message to support.\n");
   process.exit(1);
 }
-if (fresh) await pg.createDatabase("pearl");
+// always make sure the database itself exists: a first run that was cut short leaves the engine set up without it
+try { await pg.createDatabase("pearl"); } catch (e) { if (!/already exists/i.test(String(e?.message ?? e))) throw e; }
 
 const env = {
   ...process.env,
