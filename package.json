@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit",
     "local": "node scripts/local.mjs",
     "move": "sh scripts/pack-move.sh",
-    "server": "sh scripts/server.sh"
+    "server": "sh scripts/server.sh",
+    "push": "sh scripts/push.sh"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
