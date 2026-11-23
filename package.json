@@ -14,7 +14,8 @@
     "local": "node scripts/local.mjs",
     "move": "sh scripts/pack-move.sh",
     "server": "sh scripts/server.sh",
-    "push": "sh scripts/push.sh"
+    "push": "sh scripts/push.sh",
+    "reset-password": "node scripts/reset-password.mjs"
   },
   "dependencies": {
     "bcryptjs": "^3.0.3",
