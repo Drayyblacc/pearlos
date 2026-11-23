@@ -124,4 +124,6 @@ const app = spawn(process.execPath, [nextBin, "start", "-p", String(PORT)], { st
 const stop = async () => { forget(); app.kill("SIGTERM"); await pg.stop().catch(() => {}); process.exit(0); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
+// closing the Terminal window sends this one: shut the database down properly then too
+process.on("SIGHUP", stop);
 app.on("exit", async () => { forget(); await pg.stop().catch(() => {}); process.exit(0); });
