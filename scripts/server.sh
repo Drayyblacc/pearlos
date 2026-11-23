@@ -4,7 +4,8 @@
 #   npm run server restart       stop and start again
 #   npm run server stop | start
 #   npm run server logs          the last lines it wrote
-#   npm run server update        after new code arrives: build it, then switch over (falls back if the build fails)
+#   npm run server update        fetch the newest version from GitHub if connected, build it, then switch over
+#                                (falls back to the running version if the build fails)
 #   npm run server restore FILE  replace everything with a backup file from the backups folder
 set -e
 cd "$(dirname "$0")/.."
@@ -46,6 +47,18 @@ case "${1:-status}" in
   restart) stop; start ;;
   logs) tail -60 .local/server.log ;;
   update)
+    # a copy connected to GitHub (scripts/connect-github.sh) fetches the newest version first
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1 && git remote get-url origin >/dev/null 2>&1; then
+      echo "Fetching the latest version from GitHub..."
+      BR="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"; [ -n "$BR" ] && [ "$BR" != HEAD ] || BR=main
+      WAS="$(git rev-parse HEAD 2>/dev/null || echo none)"
+      git fetch --quiet origin "$BR" || { echo "Could not reach GitHub. Nothing was changed."; exit 1; }
+      if [ "$WAS" = "$(git rev-parse "origin/$BR")" ] && [ -f .next/BUILD_ID ] && [ "${2:-}" != force ]; then
+        echo "Already on the latest version: $(git log -1 --format='%h %s' | cut -c1-90)"; exit 0
+      fi
+      git reset --quiet --hard "origin/$BR"
+      echo "Now at: $(git log -1 --format='%h %s' | cut -c1-90)"
+    fi
     stop
     rm -rf .next.prev; [ -d .next ] && cp -R .next .next.prev
     npm install --no-audit --no-fund
