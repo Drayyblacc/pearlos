@@ -7,6 +7,8 @@
 #   npm run server update        fetch the newest version from GitHub if connected, build it, then switch over
 #                                (falls back to the running version if the build fails)
 #   npm run server restore FILE  replace everything with a backup file from the backups folder
+#   npm run server address URL   set the address people use (it goes into emailed links; https also protects the sign in)
+# On Linux, if npm is not found, use the same words after: sh scripts/server.sh
 set -e
 cd "$(dirname "$0")/.."
 if [ "$(uname)" = Darwin ]; then
@@ -53,7 +55,8 @@ case "${1:-status}" in
       BR="$(git rev-parse --abbrev-ref HEAD 2>/dev/null)"; [ -n "$BR" ] && [ "$BR" != HEAD ] || BR=main
       WAS="$(git rev-parse HEAD 2>/dev/null || echo none)"
       git fetch --quiet origin "$BR" || { echo "Could not reach GitHub. Nothing was changed."; exit 1; }
-      if [ "$WAS" = "$(git rev-parse "origin/$BR")" ] && [ -f .next/BUILD_ID ] && [ "${2:-}" != force ]; then
+      # "built-commit" records which version the running build was made from, so fetched but unbuilt code is never mistaken for up to date
+      if [ "$WAS" = "$(git rev-parse "origin/$BR")" ] && [ -f .next/BUILD_ID ] && [ "$(cat .local/built-commit 2>/dev/null)" = "$WAS" ] && [ "${2:-}" != force ]; then
         echo "Already on the latest version: $(git log -1 --format='%h %s' | cut -c1-90)"; exit 0
       fi
       git reset --quiet --hard "origin/$BR"
@@ -62,13 +65,22 @@ case "${1:-status}" in
     stop
     rm -rf .next.prev; [ -d .next ] && cp -R .next .next.prev
     npm install --no-audit --no-fund
-    if node scripts/local.mjs --prepare --build; then rm -rf .next.prev; echo "New version built."
+    if node scripts/local.mjs --prepare --build; then rm -rf .next.prev; git rev-parse HEAD > .local/built-commit 2>/dev/null || true; echo "New version built."
     else
       echo; echo "The new version did not build. Putting the previous one back so Pearl OS keeps running."
       rm -rf .next; [ -d .next.prev ] && mv .next.prev .next
       start; echo "Still on the previous version. Send the red text above over."; exit 1
     fi
     start ;;
+  address)
+    NEW="${2%/}"
+    case "$NEW" in http://?*|https://?*) ;; *) echo "Give the full address people use to open Pearl OS, for example: sh scripts/server.sh address https://pearl.example.ts.net"; exit 1 ;; esac
+    case "$NEW" in *[!A-Za-z0-9.:/_-]*) echo "That address has characters that do not belong in one."; exit 1 ;; esac
+    if [ "$(uname)" = Darwin ]; then /usr/libexec/PlistBuddy -c "Set :EnvironmentVariables:APP_URL $NEW" "$PLIST"
+    else sed -i "s|^Environment=APP_URL=.*|Environment=APP_URL=$NEW|" "$UNIT"; systemctl --user daemon-reload; fi
+    echo "Address set to $NEW. Restarting so it takes effect..."
+    stop; start
+    case "$NEW" in https://*) echo "Sign in now only works through that https address. Older http addresses will show the sign in page but not let anyone in." ;; esac ;;
   restore)
     FILE="$2"; [ -f "$FILE" ] || { echo "Give the backup file, for example: npm run server restore backups/pearl_20261112_0315.ndjson.gz"; exit 1; }
     echo "This throws away everything in Pearl OS now and loads $FILE instead."
@@ -76,5 +88,5 @@ case "${1:-status}" in
     stop
     if node scripts/local.mjs --import "$FILE" --replace; then echo "Backup loaded."; else echo "The backup was not loaded and nothing was changed."; fi
     start ;;
-  *) sed -n '2,9p' "$0" ;;
+  *) sed -n '2,12p' "$0" ;;
 esac

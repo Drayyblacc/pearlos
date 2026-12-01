@@ -123,6 +123,12 @@ Starting fresh instead of moving? Put the code in `~/PearlOS` and run `sh script
 | `npm run server logs` | The last lines it wrote |
 | `npm run server update` | After new code arrives: builds it, then switches over. If the build fails the previous version keeps running |
 | `npm run server restore FILE` | Replaces everything with a backup file |
+| `npm run server address URL` | Sets the address people use. It goes into emailed links, and an https address protects the sign in |
+| `node scripts/reset-password.mjs` | Lists the accounts. Add an email to set a new password for someone who is locked out |
+
+Inside Pearl OS, the owner's **System** page shows whether the installation itself is healthy: backups, the address, two step sign in, disk space, failed jobs and whether an update is waiting, each with what to do about it. The same page sets up the alive alarm, an outside watcher that messages you if Pearl OS stops checking in.
+
+To get updates straight from the private GitHub repository, run `sh scripts/connect-github.sh OWNER/REPOSITORY` once on the host. After that `npm run server update` fetches the newest version itself.
 
 **Backups**
 

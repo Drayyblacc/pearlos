@@ -14,6 +14,8 @@ export type AppSettings = {
   alerts: { telegram: boolean; whatsapp: boolean; email: boolean; emailTo: string; emailFromAccountId: string };
   // a second computer that receives a copy of each nightly backup, as user@computer:folder
   backup?: { copyTo: string };
+  // an outside watcher that is pinged every five minutes; it raises the alarm when the pings stop
+  system?: { heartbeatUrl: string };
   agent: {
     // instructions the inbox agent follows when it sorts mail and drafts replies
     instructions: string;

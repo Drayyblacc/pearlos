@@ -38,4 +38,5 @@ git fetch --quiet origin "$BR"
 git checkout -q -f -B "$BR" "origin/$BR"
 git branch -q --set-upstream-to="origin/$BR" "$BR" 2>/dev/null || true
 echo "Connected to $REPO. This folder now matches: $(git log -1 --format='%h %s' | cut -c1-90)"
-echo "From now on, upgrade with:  npm run server update"
+echo "Now build and switch to it:   sh scripts/server.sh update"
+echo "Use that same command whenever you want to upgrade."

@@ -1,5 +1,6 @@
 import "server-only";
 import { runBackup } from "./backup";
+import { checkForUpdate, heartbeatTick, housekeeping } from "./system";
 import { and, eq, gte, lte, ne, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { logActivity } from "./log";
@@ -91,6 +92,16 @@ export const ROUTINES: Def[] = [
     key: "backup", name: "Backup", atTime: "03:15",
     description: "Saves the whole database to one file in the backups folder, keeps two weeks of them, and sends a copy to a second computer when one is set in Settings. You are alerted if it fails.",
     run: runBackup,
+  },
+  {
+    key: "housekeeping", name: "Housekeeping", atTime: "04:10",
+    description: "Clears old sign in records and trims the server log so it never fills the disk.",
+    run: housekeeping,
+  },
+  {
+    key: "update_check", name: "Update check", atTime: "07:10",
+    description: "Asks GitHub whether a newer version of Pearl OS exists. It only looks. Installing an update is always your decision.",
+    run: checkForUpdate,
   },
   {
     key: "certificates", name: "SSL certificates", atTime: "06:00",
@@ -245,6 +256,7 @@ export function startScheduler() {
   void clearInterrupted().catch(() => {});
   void forgetMassFailures().catch(() => {});
   const tick = async () => {
+    void heartbeatTick();
     try {
       await ensureRoutines();
       const rows = await db.select().from(t.routines);

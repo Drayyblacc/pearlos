@@ -39,6 +39,12 @@ if ! fresh; then
 fi
 NODE="$(node -p 'process.execPath')"
 export PATH
+# so node and npm are found in every later Terminal window on this computer
+if [ -x "$NODEHOME/bin/node" ]; then
+  for RC in "$HOME/.profile" "$HOME/.bashrc"; do
+    grep -q '.pearl/node/bin' "$RC" 2>/dev/null || printf '\n# Pearl OS keeps its own copy of Node here\nexport PATH="$HOME/.pearl/node/bin:$PATH"\n' >> "$RC"
+  done
+fi
 
 HAVE_SYSTEMD=0
 if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then HAVE_SYSTEMD=1; fi
@@ -122,7 +128,7 @@ loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || sudo -n loginctl enable-li
 say "Pearl OS is running."
 echo "  From any device on your network:  $URL"
 echo "  Sign in with the same email and password as before."
-echo "  Useful later:  npm run server status  |  npm run server restart  |  npm run server logs"
+echo "  Useful later:  sh scripts/server.sh status  |  restart  |  logs  |  update"
 echo
 N=1
 if [ $LINGER = 0 ]; then

@@ -39,7 +39,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can("team") ? [{ key: "team", href: "/team", label: "Team" } as NavItem] : []),
     ...(can("routines") ? [{ key: "routines", href: "/routines", label: "Routines" } as NavItem] : []),
     ...(can("activity") ? [{ key: "activity", href: "/activity", label: "Activity log" } as NavItem] : []),
-    ...(can("settings") ? [{ key: "settings", href: "/settings", label: "Settings" } as NavItem] : []),
+    ...(can("settings") ? [{ key: "system", href: "/system", label: "System" } as NavItem, { key: "settings", href: "/settings", label: "Settings" } as NavItem] : []),
   ];
 
   const prov = s.ai.defaultProvider;
