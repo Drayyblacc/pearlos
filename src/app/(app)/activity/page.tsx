@@ -27,7 +27,7 @@ export default async function Activity({ searchParams }: { searchParams: Promise
         <select className="select" name="user" defaultValue={sp.user ?? ""} style={{ width: 200 }}><option value="">Everyone</option>{people.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</select>
         <select className="select" name="actor" defaultValue={sp.actor ?? ""} style={{ width: 160 }}><option value="">People and AI</option><option value="USER">People</option><option value="AI">AI</option><option value="SYSTEM">System</option></select>
         <select className="select" name="entity" defaultValue={sp.entity ?? ""} style={{ width: 180 }}>
-          <option value="">Everything</option>{["auth", "client", "project", "task", "invoice", "quote", "payment", "expense", "chat", "memory", "user", "settings", "email", "calendar"].map((e) => <option key={e}>{e}</option>)}
+          <option value="">Everything</option>{["auth", "client", "project", "task", "invoice", "quote", "payment", "expense", "chat", "memory", "user", "settings", "email", "calendar", "privacy"].map((e) => <option key={e}>{e}</option>)}
         </select>
         <button className="btn">Filter</button>
       </form>

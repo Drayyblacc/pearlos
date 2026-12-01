@@ -28,6 +28,8 @@ export const SECRET_FIELDS = {
   TAVILY_API_KEY: { label: "Tavily API key", group: "web", hint: "tavily.com (free tier); used if no Brave key" },
   FIRECRAWL_API_KEY: { label: "Firecrawl API key", group: "firecrawl", hint: "firecrawl.dev, Dashboard, API keys (fc-...)" },
   FIRECRAWL_URL: { label: "Firecrawl address", group: "firecrawl", hint: "Leave empty for firecrawl.dev; set it only if you host Firecrawl yourself" },
+  LEAKCHECK_API_KEY: { label: "LeakCheck API key", group: "privacy", hint: "Optional, about $9.99 a month at leakcheck.io. The free version says which breaches you are in; a key is the only way to see the actual leaked passwords, phone numbers and addresses" },
+  HIBP_API_KEY: { label: "Have I Been Pwned API key", group: "privacy", hint: "Optional. haveibeenpwned.com/API/Key, about £3.50 a month. Without it the free breach sources are used, which are slower and give less detail" },
 } as const;
 export type SecretName = keyof typeof SECRET_FIELDS;
 const PLAIN: SecretName[] = ["ANTHROPIC_WORKSPACE_ID", "OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL", "FIRECRAWL_URL"]; // not sensitive, may be shown in full

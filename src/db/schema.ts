@@ -1,5 +1,5 @@
 import {
-  pgTable, text, timestamp, boolean, doublePrecision, integer, jsonb, pgEnum, index,
+  pgTable, text, timestamp, boolean, doublePrecision, integer, jsonb, pgEnum, index, uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { createId } from "./id";
 
@@ -470,3 +470,262 @@ export type SiteSnapshot = {
   error?: string;
 };
 export type SiteChange = typeof siteChanges.$inferSelect;
+
+/* ---------------- privacy: where your details are exposed, and the work of getting them taken down ---------------- */
+
+/**
+ * The details being protected: each email address, phone number, present and past address, name and
+ * identity number, so a removal request can say exactly what to take down. Everything in here is
+ * personal, which in this module means only the person it belongs to ever reads it back: not a
+ * colleague, and not another owner. That is enforced per row in src/lib/privacy.ts, not by rank.
+ */
+export const privacyIdentities = pgTable(
+  "privacy_identities",
+  {
+    id: id(),
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    scope: scopeEnum("scope").default("PERSONAL").notNull(),
+    kind: text("kind").notNull(), // email, phone, address, name, dob, nino, passport, driving_licence, username
+    label: text("label"), // what you call it: "main email", "the old flat"
+    value: text("value"), // SENSITIVE. The plain value, for everything that has to be matched or shown
+    secretEnc: text("secret_enc"), // SENSITIVE. Used instead of value for identity numbers, which are never searched
+    mask: text("mask"), // what is shown on screen when the value is encrypted, for example ••••1234
+    normalised: text("normalised").notNull(), // lower case and trimmed; spots duplicates and matches findings
+    postcode: text("postcode"), // addresses only, so a listing can be compared against this one
+    validFrom: timestamp("valid_from", { withTimezone: true }), // address history: when you moved in
+    validTo: timestamp("valid_to", { withTimezone: true }), // and out; empty means this is where you are now
+    current: boolean("current").default(true).notNull(),
+    monitor: boolean("monitor").default(false).notNull(), // include this one in the breach checks
+    lastCheckedAt: timestamp("last_checked_at", { withTimezone: true }), // last check that actually got an answer
+    lastAnalyticsAt: timestamp("last_analytics_at", { withTimezone: true }), // last time the fuller details were fetched
+    lastFoundAt: timestamp("last_found_at", { withTimezone: true }),
+    // SENSITIVE: the kinds of detail that appeared across all of this address's leaks, for example
+    // password, dob, ssn. One source gives this as a single list rather than per breach, so it is
+    // kept on the address rather than pretending to know which breach each one came from.
+    leakedFields: text("leaked_fields").array().default([]).notNull(),
+    leakRecords: integer("leak_records"), // how many individual records out there mention this address
+    notes: text("notes"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    index("privacy_identity_owner_idx").on(t.ownerId, t.kind),
+    uniqueIndex("privacy_identity_unique_idx").on(t.ownerId, t.kind, t.normalised),
+  ],
+);
+export type PrivacyIdentity = typeof privacyIdentities.$inferSelect;
+
+/**
+ * The public list of known data breaches, kept on this computer so a finding can be explained in full
+ * without asking the breach database about your addresses again. Public reference information, not
+ * personal, and the one privacy table that is safe to name out loud.
+ */
+export const privacyBreaches = pgTable("privacy_breaches", {
+  key: text("key").primaryKey(), // the breach name in lower case, for example "linkedin"
+  name: text("name").notNull(),
+  domain: text("domain"),
+  industry: text("industry"),
+  description: text("description"),
+  breachedDate: timestamp("breached_date", { withTimezone: true }),
+  exposedRecords: integer("exposed_records"),
+  exposedData: text("exposed_data").array().default([]).notNull(), // Email addresses, Passwords, Phone numbers
+  passwordRisk: text("password_risk"), // plaintext, easytocrack, hardtocrack, unknown
+  verified: boolean("verified").default(false).notNull(),
+  sensitive: boolean("sensitive").default(false).notNull(),
+  source: text("source").notNull(), // xon, hibp
+  fetchedAt: timestamp("fetched_at", { withTimezone: true }).defaultNow().notNull(),
+});
+export type PrivacyBreach = typeof privacyBreaches.$inferSelect;
+
+/** A finding: this address of yours turned up in that breach. Sensitive throughout. */
+export const privacyExposures = pgTable(
+  "privacy_exposures",
+  {
+    id: id(),
+    identityId: text("identity_id").notNull().references(() => privacyIdentities.id, { onDelete: "cascade" }),
+    breachKey: text("breach_key"), // joins to privacy_breaches when the catalogue knows this one
+    breachName: text("breach_name").notNull(), // exactly as the breach database named it
+    dataClasses: text("data_classes").array().default([]).notNull(), // SENSITIVE: what was exposed, for example Passwords
+    passwordRisk: text("password_risk"),
+    xposedYear: integer("xposed_year"),
+    xposedRecords: integer("xposed_records"),
+    industry: text("industry"),
+    domain: text("domain"),
+    severity: text("severity").default("warning").notNull(), // critical, warning, info
+    source: text("source").notNull(), // xon_check, xon_analytics, hibp, manual
+    raw: jsonb("raw"), // SENSITIVE: the answer for this one finding, kept so nothing is lost in translation
+    lastSeenAt: timestamp("last_seen_at", { withTimezone: true }).defaultNow().notNull(),
+    resolved: boolean("resolved").default(false).notNull(), // password changed, two step sign in switched on
+    resolvedNote: text("resolved_note"),
+    createdAt: created(), // when it was first seen, so "new since last time" is just this date
+    updatedAt: updated(),
+  },
+  (t) => [
+    uniqueIndex("privacy_exposure_unique_idx").on(t.identityId, t.breachName),
+    index("privacy_exposure_identity_idx").on(t.identityId),
+  ],
+);
+export type PrivacyExposure = typeof privacyExposures.$inferSelect;
+
+/**
+ * Every breach check that was made, whether or not it found anything. This is both the record of when
+ * each address was last looked at and the count that keeps the free allowance from being used up, on
+ * purpose: those are the same facts, and keeping them in one place means they cannot disagree.
+ */
+export const privacySweeps = pgTable(
+  "privacy_sweeps",
+  {
+    id: id(),
+    identityId: text("identity_id").references(() => privacyIdentities.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(), // xon, xon_analytics, hibp
+    at: timestamp("at", { withTimezone: true }).defaultNow().notNull(),
+    ok: boolean("ok").default(false).notNull(),
+    code: integer("code"),
+    found: integer("found").default(0).notNull(),
+    error: text("error"),
+  },
+  (t) => [index("privacy_sweep_at_idx").on(t.provider, t.at), index("privacy_sweep_identity_idx").on(t.identityId, t.at)],
+);
+
+/**
+ * Who holds or publishes personal details, and how to make them stop: the checklist. Public business
+ * information. The ones marked rootCause are the feeds other sites copy from, so they come first: deal
+ * with a people search site but not the register it copies, and the listing returns within months.
+ */
+export const privacyTargets = pgTable(
+  "privacy_targets",
+  {
+    id: id(),
+    slug: text("slug").notNull().unique(), // stable name, so the starting list can be added again without duplicates
+    name: text("name").notNull(),
+    website: text("website"),
+    jurisdiction: text("jurisdiction").default("UK").notNull(), // UK, EU, US, GLOBAL
+    category: text("category").notNull(), // electoral_register, people_search, directory, data_broker, credit_marketing, search_engine, registry, preference_service
+    method: text("method").default("web_form").notNull(), // email, web_form, post, portal, phone, council
+    contactEmail: text("contact_email"),
+    dpoEmail: text("dpo_email"),
+    formUrl: text("form_url"),
+    postalAddress: text("postal_address"),
+    privacyPolicyUrl: text("privacy_policy_url"),
+    contactVerifiedAt: timestamp("contact_verified_at", { withTimezone: true }), // empty means nobody has checked this address still works
+    legalBasis: text("legal_basis").default("uk_gdpr_17").notNull(), // uk_gdpr_17 erasure, uk_gdpr_21 objection to marketing, both, pecr, source_optout, voluntary
+    rootCause: boolean("root_cause").default(false).notNull(),
+    requiresId: boolean("requires_id").default(false).notNull(), // they ask for identity documents, which widens your exposure rather than narrowing it
+    responseDays: integer("response_days").default(30).notNull(),
+    regulator: text("regulator").default("ICO").notNull(), // ICO, the national data protection authority, CPPA
+    recheckDays: integer("recheck_days").default(180), // how long before a listing is worth looking at again
+    priority: integer("priority").default(50).notNull(),
+    active: boolean("active").default(true).notNull(),
+    source: text("source").default("seed").notNull(), // seed, cppa_csv, manual
+    notes: text("notes"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [index("privacy_target_category_idx").on(t.category), index("privacy_target_priority_idx").on(t.active, t.priority)],
+);
+export type PrivacyTarget = typeof privacyTargets.$inferSelect;
+
+/**
+ * One request to one organisation, and the clock that goes with it. dueAt and escalateAt are fixed the
+ * moment it is sent and are never worked out again, so a computer that was asleep for a week still
+ * knows exactly what ran out of time while it was switched off. targetName and legalBasis are copies
+ * on purpose: the record of what you asserted must not change when the checklist is later tidied up.
+ */
+export const privacyRequests = pgTable(
+  "privacy_requests",
+  {
+    id: id(),
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    scope: scopeEnum("scope").default("PERSONAL").notNull(),
+    targetId: text("target_id").references(() => privacyTargets.id, { onDelete: "set null" }),
+    targetName: text("target_name").notNull(),
+    tag: text("tag").notNull().unique(), // short code in the subject line, for example PRV-7F3K, used to match their reply
+    kind: text("kind").notNull(), // erasure, objection, sar, optout, correction
+    legalBasis: text("legal_basis").notNull(),
+    identityIds: text("identity_ids").array().default([]).notNull(), // which of your details this one covers
+    channel: text("channel").default("email").notNull(), // email, web_form, post, portal
+    status: text("status").default("draft").notNull(), // draft, sent, acknowledged, in_progress, complete, partial, refused, no_response, escalated, abandoned
+    draftSubject: text("draft_subject"),
+    draftBody: text("draft_body"), // SENSITIVE: the letter as it stands, before anyone sends it
+    sentAt: timestamp("sent_at", { withTimezone: true }),
+    dueAt: timestamp("due_at", { withTimezone: true }), // one calendar month after it went out
+    extendedTo: timestamp("extended_to", { withTimezone: true }), // they may lawfully take longer for a complicated request, if they tell you so
+    escalateAt: timestamp("escalate_at", { withTimezone: true }), // when complaining to the regulator becomes reasonable
+    acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    chaseCount: integer("chase_count").default(0).notNull(),
+    lastChaseAt: timestamp("last_chase_at", { withTimezone: true }),
+    overdueNotifiedAt: timestamp("overdue_notified_at", { withTimezone: true }), // so a week of missed checks still only tells you once
+    escalateNotifiedAt: timestamp("escalate_notified_at", { withTimezone: true }),
+    outcome: text("outcome"), // removed, partially_removed, refused, no_record, no_response, needs_id
+    refusedReason: text("refused_reason"), // a refusal can be entirely lawful, so it is written down rather than treated as failure
+    verifiedAt: timestamp("verified_at", { withTimezone: true }), // when you last looked for yourself to see whether it had really gone
+    verifiedResult: text("verified_result"), // gone, still_there, could_not_tell
+    recheckAt: timestamp("recheck_at", { withTimezone: true }), // they often put it back: look again on this date
+    messageId: text("message_id"),
+    threadRefs: text("thread_refs").array().default([]).notNull(), // every Message-ID in this conversation, for matching replies
+    mailAccountId: text("mail_account_id").references(() => mailAccounts.id, { onDelete: "set null" }),
+    escalationRef: text("escalation_ref"), // the regulator's case number
+    notes: text("notes"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    index("privacy_request_status_idx").on(t.status),
+    index("privacy_request_due_idx").on(t.dueAt),
+    index("privacy_request_escalate_idx").on(t.escalateAt),
+    index("privacy_request_owner_idx").on(t.ownerId),
+  ],
+);
+export type PrivacyRequest = typeof privacyRequests.$inferSelect;
+
+/**
+ * Append only: exactly what was sent or received, when, and a fingerprint of it, so you can show
+ * afterwards that nothing was changed. The requests table holds what is true now; this holds the
+ * history, which is what a regulator would ask to see.
+ */
+export const privacyEvents = pgTable(
+  "privacy_events",
+  {
+    id: id(),
+    requestId: text("request_id").notNull().references(() => privacyRequests.id, { onDelete: "cascade" }),
+    at: timestamp("at", { withTimezone: true }).defaultNow().notNull(),
+    kind: text("kind").notNull(), // drafted, edited, sent, bounced, acknowledged, reply, chased, overdue, escalated, completed, refused, verified, note
+    direction: text("direction"), // out, in
+    channel: text("channel"),
+    actor: text("actor").notNull(), // the name of the person, or "system"
+    subject: text("subject"),
+    bodyEnc: text("body_enc"), // SENSITIVE: the words actually sent or received, encrypted at rest
+    sha256: text("sha256"), // fingerprint of the plain words, so a record that was altered can be spotted without unlocking it
+    toAddress: text("to_address"),
+    fromAddress: text("from_address"),
+    messageId: text("message_id"),
+    inReplyTo: text("in_reply_to"),
+    meta: jsonb("meta"), // the posting reference, a web form's confirmation number, an http status
+  },
+  (t) => [index("privacy_event_request_idx").on(t.requestId, t.at)],
+);
+export type PrivacyEvent = typeof privacyEvents.$inferSelect;
+
+/**
+ * What you found when you looked for yourself: your details on this site, on this date. A row saying
+ * found = false, dated after a removal, is the only honest basis for saying a listing has gone. It is
+ * also how a listing coming back becomes visible: found = true again, six months later.
+ */
+export const privacyFindings = pgTable(
+  "privacy_findings",
+  {
+    id: id(),
+    ownerId: text("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    targetId: text("target_id").notNull().references(() => privacyTargets.id, { onDelete: "cascade" }),
+    identityId: text("identity_id").references(() => privacyIdentities.id, { onDelete: "set null" }),
+    at: timestamp("at", { withTimezone: true }).defaultNow().notNull(),
+    found: boolean("found").default(true).notNull(),
+    url: text("url"), // SENSITIVE: the exact page the listing is on
+    detail: text("detail"), // SENSITIVE: what the listing showed about you
+    howFound: text("how_found").default("manual").notNull(), // manual, breach_api
+    requestId: text("request_id").references(() => privacyRequests.id, { onDelete: "set null" }),
+  },
+  (t) => [index("privacy_finding_target_idx").on(t.targetId, t.at), index("privacy_finding_owner_idx").on(t.ownerId)],
+);
+export type PrivacyFinding = typeof privacyFindings.$inferSelect;

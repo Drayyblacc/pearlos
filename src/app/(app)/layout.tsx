@@ -9,6 +9,7 @@ import { getSettings } from "@/lib/settings";
 import { Sidebar, type NavItem } from "@/components/Sidebar";
 import { queueVisibleTo } from "@/lib/mail";
 import { waitingCount } from "@/lib/maintenance";
+import { overdueCount } from "@/lib/privacy";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +20,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   const [waiting] = can("queue") ? await db.select({ n: sql<number>`count(*)::int` }).from(t.queueItems).where(and(sql`spam = false and status in ('new','drafted')`, await queueVisibleTo(user))) : [{ n: 0 }];
   const maint = can("hosting") ? await waitingCount() : 0; // site changes waiting for approval
+  const privacyLate = can("privacy") ? await overdueCount(user.id) : 0; // removal requests past the month they are allowed
   const work: NavItem[] = [
     { key: "dashboard", href: "/", label: "Dashboard" },
     ...(can("queue") ? [{ key: "queue", href: "/queue", label: "Approvals", badge: waiting.n ? String(waiting.n) : undefined } as NavItem] : []),
@@ -34,6 +36,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(can("finance") ? [{ key: "finance", href: "/finance", label: "Finance" } as NavItem] : []),
     ...(can("hosting") ? [{ key: "hosting", href: "/hosting", label: "Hosting", badge: maint ? String(maint) : undefined } as NavItem] : []),
     ...(can("monitors") ? [{ key: "monitors", href: "/monitors", label: "Monitoring" } as NavItem] : []),
+    ...(can("privacy") ? [{ key: "privacy", href: "/privacy", label: "Privacy", badge: privacyLate ? String(privacyLate) : undefined } as NavItem] : []),
   ];
   const admin: NavItem[] = [
     ...(can("team") ? [{ key: "team", href: "/team", label: "Team" } as NavItem] : []),

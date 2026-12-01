@@ -18,6 +18,7 @@ import { forgetMassFailures, runCertificates, runUptime } from "./monitoring";
 import { runSiteHealth } from "./sitehealth";
 import { runHostingWatch } from "./hostingwatch";
 import { clearInterrupted, scanSites } from "./maintenance";
+import { refreshBreachCatalogue, runBreachSweep, runPrivacyDeadlines, runPrivacyRechecks } from "./privacy";
 
 type Def = { key: string; name: string; description: string; everyMinutes?: number; atTime?: string; weekday?: number; run: () => Promise<string> };
 
@@ -122,6 +123,26 @@ export const ROUTINES: Def[] = [
       if (soon.length) await notify(`${soon.length} domains expire within 30 days`, soon.map((d) => `${d.name}: ${d.expiry!.toDateString()}`).join("\n"));
       return `${soon.length} domains expiring soon`;
     },
+  },
+  {
+    key: "privacy_deadlines", name: "Privacy deadlines", everyMinutes: 60,
+    description: "Checks every data removal request against the one month an organisation is allowed to answer in. Anything already out of time is marked as no reply and you are told once, however long this computer was switched off. Nothing is ever sent by itself.",
+    run: runPrivacyDeadlines,
+  },
+  {
+    key: "privacy_breach_sweep", name: "Breach check", everyMinutes: 60,
+    description: "Asks the breach database whether any of your email addresses has turned up in a leak. A few at a time, well inside the free allowance, carrying on from where it left off.",
+    run: runBreachSweep,
+  },
+  {
+    key: "privacy_catalogue", name: "Breach list refresh", atTime: "04:40",
+    description: "Downloads the public list of known data breaches once a day, so a finding can be explained in full without asking about your addresses again.",
+    run: refreshBreachCatalogue,
+  },
+  {
+    key: "privacy_recheck", name: "Privacy re-check reminders", atTime: "08:45",
+    description: "Organisations often put details back a few months after taking them down. This reminds you to look again at each site that said it had removed you.",
+    run: runPrivacyRechecks,
   },
 ];
 

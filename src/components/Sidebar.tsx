@@ -3,7 +3,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   LayoutDashboard, Users, FolderKanban, CheckSquare, Receipt, MessageSquare, Brain, Inbox, CalendarDays,
-  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse, Gauge } from "lucide-react";
+  ShieldCheck, Activity, Settings, LogOut, CheckCheck, Timer, Server, KanbanSquare, Radar, HeartPulse, Gauge, ShieldOff } from "lucide-react";
 import { logoutAction } from "@/actions/auth";
 import { VoiceOrb } from "@/components/VoiceOrb";
 
@@ -11,6 +11,7 @@ const ICONS = {
   dashboard: LayoutDashboard, clients: Users, projects: FolderKanban, tasks: CheckSquare, finance: Receipt,
   chat: MessageSquare, memory: Brain, inbox: Inbox, calendar: CalendarDays, team: ShieldCheck, activity: Activity, settings: Settings,
   queue: CheckCheck, routines: Timer, hosting: Server, pipeline: KanbanSquare, prospects: Radar, monitors: HeartPulse, system: Gauge,
+  privacy: ShieldOff,
 };
 export type NavKey = keyof typeof ICONS;
 export type NavItem = { key: NavKey; href: string; label: string; badge?: string };

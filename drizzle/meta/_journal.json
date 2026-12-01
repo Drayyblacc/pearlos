@@ -71,6 +71,27 @@
       "when": 1794277759867,
       "tag": "0009_faithful_imperial_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796103846966,
+      "tag": "0010_first_vargas",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1796104476087,
+      "tag": "0011_flimsy_proemial_gods",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796106444637,
+      "tag": "0012_certain_lethal_legion",
+      "breakpoints": true
     }
   ]
 }
