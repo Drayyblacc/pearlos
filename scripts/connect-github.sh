@@ -13,7 +13,7 @@ KEY="$HOME/.ssh/pearl_github"
 mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
 [ -f "$KEY" ] || ssh-keygen -q -t ed25519 -N "" -C "pearl os on $(hostname)" -f "$KEY"
 if ! grep -q "^Host github-pearl$" "$HOME/.ssh/config" 2>/dev/null; then
-  printf '\nHost github-pearl\n  HostName github.com\n  User git\n  IdentityFile %s\n  IdentitiesOnly yes\n' "$KEY" >> "$HOME/.ssh/config"
+  printf '\nHost github-pearl\n  HostName github.com\n  HostKeyAlias github.com\n  User git\n  IdentityFile %s\n  IdentitiesOnly yes\n  StrictHostKeyChecking accept-new\n' "$KEY" >> "$HOME/.ssh/config"
   chmod 600 "$HOME/.ssh/config"
 fi
 URL="${PEARL_GIT_URL:-git@github-pearl:$REPO.git}"
