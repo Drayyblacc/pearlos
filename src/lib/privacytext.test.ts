@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   dedupeExposures, detectKind, draftLetter, dueDatesFor, endOfLondonDay, londonDate, pickPrivacyContact, ukPostcode, londonYmd, maskOf, normaliseIdentity, parseBreachAnalytics,
-  parseCheckEmail, parseHibpAccount, parseLeakCheck, tidyLeakFields, parseHibpCatalogue, parseXonCatalogue, plusCalendarMonths,
+  parseCheckEmail, parseHibpAccount, readReplyIntent, statusForIntent, parseLeakCheck, tidyLeakFields, parseHibpCatalogue, parseXonCatalogue, plusCalendarMonths,
   requestTag, severityFor,
 } from "./privacytext";
 
@@ -392,5 +392,41 @@ describe("working out what was typed", () => {
 
   it("falls back to an address when only a postcode was filled in", () => {
     expect(detectKind("", true)).toBe("address");
+  });
+});
+
+describe("reading what a reply means", () => {
+  it("spots that the details are gone", () => {
+    expect(readReplyIntent("Re: your request", "Your details have been removed from our site.")).toBe("complete");
+    expect(statusForIntent("complete")).toEqual({ status: "complete", outcome: "removed" });
+  });
+
+  it("treats holding nothing as a good outcome rather than a refusal", () => {
+    // "we do not hold any data about you" contains none of the refusal words but is easy to get wrong
+    expect(readReplyIntent("Re", "We do not hold any personal data relating to you.")).toBe("no_record");
+    expect(statusForIntent("no_record").status).toBe("complete");
+  });
+
+  it("spots a refusal, and the lawful kind too", () => {
+    expect(readReplyIntent("Re", "We are unable to comply with your request.")).toBe("refused");
+    expect(readReplyIntent("Re", "This data is exempt from erasure under our legal obligation.")).toBe("refused");
+  });
+
+  it("puts a demand for identity documents ahead of its own polite acknowledgement", () => {
+    // these replies almost always say "we have received your request" as well, and filing them as
+    // merely acknowledged would leave you waiting on a ball that is in your court
+    const reply = "We have received your request. Before we proceed please send proof of your identity.";
+    expect(readReplyIntent("Re", reply)).toBe("needs_id");
+    expect(statusForIntent("needs_id")).toEqual({ status: "in_progress", outcome: "needs_id" });
+  });
+
+  it("spots a plain acknowledgement", () => {
+    expect(readReplyIntent("Re", "We acknowledge receipt and will respond within one month.")).toBe("acknowledged");
+    expect(statusForIntent("acknowledged").outcome).toBeNull();
+  });
+
+  it("says it does not know rather than guessing", () => {
+    expect(readReplyIntent("Out of office", "I am away until Monday.")).toBe("unknown");
+    expect(statusForIntent("unknown").status).toBe("in_progress");
   });
 });

@@ -176,7 +176,7 @@ function htmlToText(html: string) {
     .replace(/\n{3,}/g, "\n\n").trim();
 }
 
-export type NewMail = { uid: number; messageId: string | null; references: string | null; fromName: string; fromEmail: string; subject: string; text: string; date: Date | null };
+export type NewMail = { uid: number; messageId: string | null; references: string | null; inReplyTo: string | null; fromName: string; fromEmail: string; subject: string; text: string; date: Date | null };
 
 /**
  * New mail for the inbox agent. The first check after a mailbox is watched only records where the inbox
@@ -196,6 +196,8 @@ export async function fetchNewMail(a: MailAccount, max = 25): Promise<{ mail: Ne
       const html = typeof p.html === "string" ? p.html : "";
       out.push({
         uid: m.uid, messageId: p.messageId ?? null,
+        // some systems answer with In-Reply-To and no References at all, so both are kept
+        inReplyTo: p.inReplyTo ?? null,
         references: [...(Array.isArray(p.references) ? p.references : p.references ? [p.references] : []), p.messageId].filter(Boolean).join(" ") || null,
         fromName: p.from?.value?.[0]?.name || "", fromEmail: (p.from?.value?.[0]?.address || "").toLowerCase(),
         subject: p.subject ?? "(no subject)", text: (p.text || htmlToText(html)).slice(0, 20000), date: p.date ?? null,

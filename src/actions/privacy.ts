@@ -8,7 +8,7 @@ import { detectKind } from "@/lib/privacytext";
 import { runRoutine } from "@/lib/routines";
 import {
   checkAddressNow, createDraftRequest, findPrivacyContact, identityFields, logPrivacy,
-  markRequestSent, pwnedPasswordRange,
+  huntForReplies, markRequestSent, pwnedPasswordRange, sendPrivacyRequest,
 } from "@/lib/privacy";
 import { fingerprint } from "@/lib/privacy";
 import { encrypt } from "@/lib/crypto";
@@ -245,4 +245,23 @@ export async function discardDraft(fd: FormData) {
   ));
   await logPrivacy(user, "delete", `${user.name} discarded a draft letter`);
   revalidatePath("/privacy");
+}
+
+/**
+ * Sends the letter from one of your own mailboxes. The only path in this module that sends anything,
+ * and it still only runs because you pressed the button.
+ */
+export async function sendFromPearl(fd: FormData) {
+  const user = await requireUser("privacy");
+  const note = await sendPrivacyRequest(user, String(fd.get("id")), String(fd.get("mailAccountId")));
+  revalidatePath("/privacy");
+  return note;
+}
+
+/** Searches a mailbox for replies the inbox watcher never saw: filed away, in spam, or arrived unwatched. */
+export async function huntReplies(fd: FormData) {
+  const user = await requireUser("privacy");
+  const note = await huntForReplies(user, String(fd.get("mailAccountId")));
+  revalidatePath("/privacy");
+  return note;
 }

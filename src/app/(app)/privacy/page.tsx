@@ -9,10 +9,12 @@ import { ActSay, ConfirmButton, CopyButton, FormSay, PasswordCheck } from "@/com
 import { ago, date } from "@/lib/format";
 import { breachChecksPaused, ensurePrivacyTargets, mine } from "@/lib/privacy";
 import { getSecret } from "@/lib/secrets";
+import { myMailAccounts } from "@/lib/mail";
 import { tidyLeakFields } from "@/lib/privacytext";
 import {
   addIdentity, addManyIdentities, checkOneNow, deleteIdentity, discardDraft, draftRequest, findContact,
-  markSent, passwordRange, recordFinding, refreshCatalogueNow, resolveExposure, saveDraft, sweepNow, toggleMonitor,
+  huntReplies, markSent, passwordRange, recordFinding, refreshCatalogueNow, resolveExposure, saveDraft,
+  sendFromPearl, sweepNow, toggleMonitor,
 } from "@/actions/privacy";
 import { icoRegisterSearch } from "@/lib/privacytext";
 
@@ -99,6 +101,7 @@ export default async function PrivacyPage() {
   const [cat] = await db.select({ n: sql<number>`count(*)::int`, at: sql<Date | null>`max(${t.privacyBreaches.fetchedAt})` }).from(t.privacyBreaches);
   const paused = await breachChecksPaused();
   const paidKey = !!(await getSecret("LEAKCHECK_API_KEY"));
+  const boxes = (await myMailAccounts(user)).map((a) => ({ id: a.id, email: a.email })); // never anyone else's personal mailbox
   const canSearch = (kind: string) => (paidKey ? PAID_SEARCHABLE : FREE_SEARCHABLE).includes(kind);
   const settings = await getSettings();
   const copyTo = (settings.backup?.copyTo ?? "").trim();
@@ -367,7 +370,12 @@ export default async function PrivacyPage() {
         <div className="card" style={{ marginBottom: 16 }}>
           <div className="card-head">
             <span className="h2">Your letters</span>
-            <span className="faint">Nothing here sends itself. You send it, then tell it you did.</span>
+            <span className="row wrap" style={{ gap: 8 }}>
+              <span className="faint">Nothing here sends itself.</span>
+              {boxes.length > 0 && posted.length > 0 && (
+                <ActSay action={huntReplies} fields={{ mailAccountId: boxes[0]!.id }} className="btn sm ghost" title="New mail is only watched in the inbox, forward of a marker. This searches for your reference codes in the folders replies get filed into.">look for missed replies</ActSay>
+              )}
+            </span>
           </div>
 
           {drafts.map((r) => (
@@ -388,10 +396,25 @@ export default async function PrivacyPage() {
                   <span className="faint" style={{ fontSize: 11 }}>Read it first. It goes out in your name.</span>
                 </div>
               </form>
+              {boxes.length > 0 && (
+                <FormSay action={sendFromPearl} className="row wrap" style={{ gap: 8, marginTop: 12, alignItems: "flex-end" }}>
+                  <input type="hidden" name="id" value={r.id} />
+                  <label className="field" style={{ minWidth: 220 }}>
+                    <span>Send it from</span>
+                    <select className="select" name="mailAccountId" defaultValue={boxes[0]!.id}>
+                      {boxes.map((b) => <option key={b.id} value={b.id}>{b.email}</option>)}
+                    </select>
+                  </label>
+                  <button className="btn primary">Send it now</button>
+                  <span className="faint" style={{ fontSize: 11, maxWidth: 360 }}>
+                    Goes out from your own mailbox, is copied to your Sent folder, and the one month starts the moment it leaves.
+                  </span>
+                </FormSay>
+              )}
               <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
-                <span className="faint" style={{ fontSize: 11 }}>Once you have actually sent it, say how, and the one month starts:</span>
-                <ActSay action={markSent} fields={{ id: r.id, how: "email" }} className="btn sm primary">sent by email</ActSay>
-                <ActSay action={markSent} fields={{ id: r.id, how: "web_form" }} className="btn sm primary">submitted their form</ActSay>
+                <span className="faint" style={{ fontSize: 11 }}>Or if you sent it yourself, by their form or by post, say which and the clock starts:</span>
+                <ActSay action={markSent} fields={{ id: r.id, how: "web_form" }} className="btn sm ghost">submitted their form</ActSay>
+                <ActSay action={markSent} fields={{ id: r.id, how: "email" }} className="btn sm ghost">emailed it myself</ActSay>
                 <ActSay action={markSent} fields={{ id: r.id, how: "post" }} className="btn sm ghost">posted it</ActSay>
               </div>
             </div>

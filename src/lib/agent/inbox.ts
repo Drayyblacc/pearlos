@@ -9,6 +9,7 @@ import { fetchNewMail } from "@/lib/mail";
 import { chat, type Provider } from "@/lib/ai/providers";
 import { notify } from "@/lib/notify";
 import { ensureDeal, onInbound } from "@/lib/sales";
+import { matchPrivacyReply } from "@/lib/privacy";
 
 const CATEGORIES = [
   "website", "web app or software", "mobile app", "branding or design", "hosting or email", "domain", "VoIP",
@@ -31,6 +32,10 @@ export async function collectEmail() {
         const ext = m.messageId ?? `${a.id}:${m.uid}`;
         const [dup] = await db.select({ id: t.queueItems.id }).from(t.queueItems).where(eq(t.queueItems.externalId, ext));
         if (dup) continue;
+        // A reply about somebody's own personal data quotes their whole letter back at them: name,
+        // addresses, sometimes more. It is recorded against that letter and must not land in the
+        // shared approvals queue, which anyone with the Approvals module can read.
+        if (await matchPrivacyReply(m, a.id)) continue;
         await db.insert(t.queueItems).values({
           source: "email", mailAccountId: a.id, externalId: ext, fromName: m.fromName, fromEmail: m.fromEmail,
           subject: m.subject, body: m.text, receivedAt: m.date ?? new Date(), inReplyTo: m.messageId, references: m.references,

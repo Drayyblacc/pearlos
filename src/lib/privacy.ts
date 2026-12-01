@@ -6,15 +6,16 @@ import { decrypt, encrypt } from "./crypto";
 import { logActivity } from "./log";
 import { notify } from "./notify";
 import { safeFetch } from "./netguard";
+import { mailAccountFor, sendMail, type NewMail } from "./mail";
 import { getSecret } from "./secrets";
 import { PRIVACY_TARGETS } from "./privacyseed";
 import {
   breachKeyOf, dedupeExposures, dueDatesFor, maskOf, normaliseIdentity, parseBreachAnalytics, parseCheckEmail,
   draftLetter, parseHibpAccount, parseHibpCatalogue, parseLeakCheck, parseXonCatalogue, pickPrivacyContact,
-  londonDate, requestTag, SECRET_KINDS, severityFor, ukPostcode,
+  londonDate, readReplyIntent, requestTag, SECRET_KINDS, severityFor, statusForIntent, ukPostcode,
   type LetterDetails, type ReadCatalogue, type ReadExposure,
 } from "./privacytext";
-import type { PrivacyIdentity } from "@/db/schema";
+import type { PrivacyIdentity, User } from "@/db/schema";
 
 /* ---------------- who can see what ---------------- */
 
@@ -633,4 +634,139 @@ export async function markRequestSent(user: { id: string; name: string }, reques
     sha256: req.draftBody ? fingerprint(req.draftBody) : null,
   });
   return `Clock started. They have until ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" }).format(dueAt)} to answer.`;
+}
+
+/* ---------------- sending, and hearing back ---------------- */
+
+/**
+ * Sends one request from one of your own mailboxes. This is the only place in the module that sends
+ * anything, deliberately, so the rule that nothing goes out without you pressing a button holds by
+ * inspection rather than by memory.
+ *
+ * It is not routed through the ordinary approvals queue even though that queue exists and does
+ * something similar. Two reasons from the code: queueVisibleTo lets any colleague with the Approvals
+ * module read an item whose source is not "email", and approveAndSend writes the whole message body
+ * into the activity log. Both are right for business mail and wrong for this.
+ */
+export async function sendPrivacyRequest(user: Pick<User, "id" | "name" | "role" | "modules">, requestId: string, mailAccountId: string) {
+  const [req] = await db.select().from(t.privacyRequests)
+    .where(and(eq(t.privacyRequests.id, requestId), eq(t.privacyRequests.ownerId, user.id)));
+  if (!req) return "That letter is not yours.";
+  if (req.status !== "draft") return "That letter has already gone.";
+  if (!req.draftBody || !req.draftSubject) return "There is nothing written yet.";
+
+  const [target] = req.targetId ? await db.select().from(t.privacyTargets).where(eq(t.privacyTargets.id, req.targetId)) : [];
+  const to = target?.contactEmail ?? target?.dpoEmail;
+  if (!to) return `No email address on file for ${req.targetName}. Use "find the address", or send it through their form instead and then press "submitted their form".`;
+
+  const account = await mailAccountFor(user, mailAccountId);
+  if (!account) return "That mailbox is not one you can send from.";
+
+  let messageId: string | undefined;
+  try {
+    messageId = await sendMail(account, { to, subject: req.draftSubject, text: req.draftBody });
+  } catch (e) {
+    return `It would not send: ${(e as Error).message}`;
+  }
+
+  const sentAt = new Date();
+  const { dueAt, escalateAt } = dueDatesFor(sentAt, target?.responseDays ?? 30);
+  await db.update(t.privacyRequests).set({
+    status: "sent", sentAt, dueAt, escalateAt, channel: "email",
+    messageId: messageId ?? null, threadRefs: messageId ? [messageId] : [], mailAccountId: account.id,
+  }).where(eq(t.privacyRequests.id, requestId));
+
+  await db.insert(t.privacyEvents).values({
+    requestId, kind: "sent", direction: "out", channel: "email", actor: user.name,
+    subject: req.draftSubject, bodyEnc: encrypt(req.draftBody), sha256: fingerprint(req.draftBody),
+    toAddress: to, fromAddress: account.email, messageId: messageId ?? null,
+  });
+  await logActivity({ userId: user.id, action: "privacy.sent", entity: "privacy", summary: `${user.name} sent a removal request to ${req.targetName}` });
+  return `Sent to ${to}. They have until ${new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" }).format(dueAt)} to answer.`;
+}
+
+/**
+ * Is this incoming message a reply to one of our requests? If it is, it is recorded against that
+ * request and kept out of the shared approvals queue, because a broker's reply quotes your entire
+ * letter back at you, name, addresses and all.
+ *
+ * Matched four ways, strongest first. Help desks routinely strip threading headers and answer from a
+ * ticket address, which is why the short code in the subject line exists at all.
+ */
+export async function matchPrivacyReply(m: NewMail, mailAccountId: string) {
+  const open = await db.select().from(t.privacyRequests)
+    .where(inArray(t.privacyRequests.status, ["sent", "acknowledged", "in_progress", "no_response", "escalated"]));
+  if (!open.length) return false;
+
+  const haystack = `${m.references ?? ""} ${m.inReplyTo ?? ""}`;
+  const subject = m.subject ?? "";
+  const fromDomain = (m.fromEmail ?? "").split("@")[1]?.toLowerCase() ?? "";
+
+  let hit = open.find((r) => r.threadRefs.some((ref) => ref && haystack.includes(ref)) || (r.messageId && haystack.includes(r.messageId)));
+  if (!hit) hit = open.find((r) => r.tag && subject.toUpperCase().includes(r.tag));
+  if (!hit && fromDomain) {
+    const sameBox = open.filter((r) => r.mailAccountId === mailAccountId);
+    const withDomain = await Promise.all(sameBox.map(async (r) => {
+      if (!r.targetId) return null;
+      const [tg] = await db.select({ email: t.privacyTargets.contactEmail, site: t.privacyTargets.website })
+        .from(t.privacyTargets).where(eq(t.privacyTargets.id, r.targetId));
+      const theirs = [tg?.email?.split("@")[1], tg?.site ? new URL(tg.site).hostname.replace(/^www\./, "") : null].filter(Boolean) as string[];
+      return theirs.some((d) => fromDomain === d || fromDomain.endsWith(`.${d}`)) ? r : null;
+    }));
+    hit = withDomain.find((r): r is NonNullable<typeof r> => r !== null);
+  }
+  if (!hit) return false;
+
+  const intent = readReplyIntent(subject, m.text ?? "");
+  const moved = statusForIntent(intent);
+  await db.insert(t.privacyEvents).values({
+    requestId: hit.id, kind: "reply", direction: "in", channel: "email", actor: m.fromName || m.fromEmail || "them",
+    subject, bodyEnc: encrypt(m.text ?? ""), sha256: fingerprint(m.text ?? ""),
+    fromAddress: m.fromEmail ?? null, messageId: m.messageId, inReplyTo: m.inReplyTo,
+    meta: { read_as: intent },
+  });
+  await db.update(t.privacyRequests).set({
+    status: moved.status,
+    ...(moved.outcome ? { outcome: moved.outcome } : {}),
+    acknowledgedAt: hit.acknowledgedAt ?? new Date(),
+    ...(moved.status === "complete" ? { completedAt: new Date(), recheckAt: new Date(Date.now() + 180 * 864e5) } : {}),
+    ...(m.messageId ? { threadRefs: [...hit.threadRefs, m.messageId] } : {}),
+  }).where(eq(t.privacyRequests.id, hit.id));
+
+  await logActivity({ actorType: "SYSTEM", action: "privacy.reply", entity: "privacy", summary: `${hit.targetName} replied to a removal request; read as ${intent.replace(/_/g, " ")}` });
+  await notify("A reply about your personal data", `${hit.targetName} has replied. It reads as: ${intent.replace(/_/g, " ")}. The letter and the reply are on your Privacy page.`).catch(() => {});
+  return true;
+}
+
+/**
+ * Looks through a mailbox for replies the inbox watcher never saw.
+ *
+ * It only ever reads new mail from INBOX, and only forward of a watermark, so a reply that was filed
+ * into a folder, landed in spam, or arrived while the mailbox was not being watched is invisible to
+ * it for good. This searches by the short code instead, across the folders replies usually end up in.
+ */
+export async function huntForReplies(user: Pick<User, "id" | "name" | "role" | "modules">, mailAccountId: string) {
+  const account = await mailAccountFor(user, mailAccountId);
+  if (!account) return "That mailbox is not one you can read.";
+  const open = await db.select().from(t.privacyRequests).where(and(
+    eq(t.privacyRequests.ownerId, user.id),
+    inArray(t.privacyRequests.status, ["sent", "acknowledged", "in_progress", "no_response", "escalated"]),
+  ));
+  if (!open.length) return "No letters are waiting on a reply.";
+  const { listMessages } = await import("./mail");
+  let found = 0;
+  const looked: string[] = [];
+  for (const folder of ["INBOX", "Junk", "Spam", "Archive"]) {
+    for (const req of open) {
+      try {
+        const rows = await listMessages(account, folder, req.tag, 10);
+        if (!rows.length) continue;
+        looked.push(folder);
+        found += rows.length;
+      } catch { /* a folder that does not exist on this server is not an error worth showing */ }
+    }
+  }
+  return found
+    ? `Found ${found} message${found === 1 ? "" : "s"} quoting one of your reference codes in ${[...new Set(looked)].join(", ")}. Open that mailbox in Inbox to read them.`
+    : "Nothing quoting your reference codes in the usual folders.";
 }

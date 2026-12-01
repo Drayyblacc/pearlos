@@ -492,3 +492,31 @@ export function detectKind(raw: string, hasPostcode = false): string {
   if (/^[a-z][a-z'’-]+(\s+[a-z][a-z'’.-]+){1,3}$/i.test(v)) return "name";
   return "username";
 }
+
+/**
+ * What a reply actually says, so a request is not left sitting at "sent" for ever.
+ *
+ * The order matters and is not obvious. "We do not hold any data about you" is a good outcome, not a
+ * refusal, so it is tested before the refusal words. A demand for identity documents is tested first
+ * of all, because those replies usually also contain polite acknowledgement wording and would
+ * otherwise be filed as simply acknowledged, leaving you waiting on a ball that is in your court.
+ */
+export function readReplyIntent(subject: string, body: string): string {
+  const s = `${subject}\n${body}`.toLowerCase();
+  if (/proof of (your )?(identity|address)|verify your identity|photo ?id\b|copy of your (passport|driving licence|driver's licence)|identity document/.test(s)) return "needs_id";
+  if (/(have|has) been (removed|erased|deleted|suppressed)|now been (removed|erased|deleted)|we have (removed|erased|deleted)|your (record|details|data|listing)s? (is|are|has|have) (now )?(removed|erased|deleted|gone)|request (has been )?complet/.test(s)) return "complete";
+  if (/no record|do not hold any|hold no (personal )?(data|information)|could not find (any )?(record|match)|not (on|in) our (database|records)/.test(s)) return "no_record";
+  if (/unable to comply|cannot comply|we will not|decline|refus|exempt from|not obliged|legitimate interest.{0,40}(overrid|outweigh)|lawful (basis|ground) (to|for) (retain|continue)/.test(s)) return "refused";
+  if (/received your (request|email)|acknowledge receipt|acknowledging your|has been logged|reference (number|code)|we are looking into|within one month|30 days/.test(s)) return "acknowledged";
+  return "unknown";
+}
+
+/** The status a request moves to when a reply is read that way. */
+export function statusForIntent(intent: string) {
+  if (intent === "complete") return { status: "complete", outcome: "removed" };
+  if (intent === "no_record") return { status: "complete", outcome: "no_record" };
+  if (intent === "refused") return { status: "refused", outcome: "refused" };
+  if (intent === "needs_id") return { status: "in_progress", outcome: "needs_id" };
+  if (intent === "acknowledged") return { status: "acknowledged", outcome: null };
+  return { status: "in_progress", outcome: null };
+}
