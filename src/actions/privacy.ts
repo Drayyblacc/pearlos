@@ -4,6 +4,7 @@ import { and, eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { str, toDate } from "@/lib/format";
+import { detectKind } from "@/lib/privacytext";
 import { runRoutine } from "@/lib/routines";
 import {
   checkAddressNow, createDraftRequest, findPrivacyContact, identityFields, logPrivacy,
@@ -22,14 +23,18 @@ const KINDS: Record<string, string> = {
 
 export async function addIdentity(fd: FormData) {
   const user = await requireUser("privacy");
-  const kind = str(fd.get("kind")) ?? "";
-  const raw = str(fd.get("value"));
-  if (!raw || !KINDS[kind]) return;
-  if (kind === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) return;
+  const chosen = str(fd.get("kind")) ?? "auto";
+  const postcode = str(fd.get("postcode"))?.toUpperCase().replace(/\s+/g, "") ?? null;
+  // a postcode on its own is a perfectly reasonable thing to add, so it stands in as the detail
+  const raw = str(fd.get("value")) ?? (postcode ? postcode : null);
+  if (!raw) return "Type the detail itself, or at least a postcode.";
+  // the dropdown is a correction, not a chore: by default it works out what you typed
+  const kind = chosen === "auto" || !KINDS[chosen] ? detectKind(raw, !!postcode) : chosen;
+  if (kind === "email" && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(raw)) return "That does not look like an email address.";
   const fields = identityFields(kind, raw);
   await db.insert(t.privacyIdentities).values({
     ownerId: user.id, kind, label: str(fd.get("label")), ...fields,
-    postcode: str(fd.get("postcode"))?.toUpperCase().replace(/\s+/g, "") ?? null,
+    postcode,
     validFrom: toDate(fd.get("validFrom")), validTo: toDate(fd.get("validTo")),
     current: !toDate(fd.get("validTo")),
     // only email addresses can be checked against the breach database, so only they default to being watched
@@ -37,6 +42,7 @@ export async function addIdentity(fd: FormData) {
   }).onConflictDoNothing({ target: [t.privacyIdentities.ownerId, t.privacyIdentities.kind, t.privacyIdentities.normalised] });
   await logPrivacy(user, "create", `${user.name} added ${/^[aeiou]/i.test(KINDS[kind]!) ? "an" : "a"} ${KINDS[kind]} to the privacy list`);
   revalidatePath("/privacy");
+  return `Added as ${KINDS[kind]}${chosen === "auto" ? ". Change the dropdown if that is wrong." : "."}`;
 }
 
 export async function deleteIdentity(fd: FormData) {
@@ -63,21 +69,24 @@ export async function toggleMonitor(fd: FormData) {
 /** Checks one address now. The result shows up as the new last checked time, or as the problem if it failed. */
 export async function checkOneNow(fd: FormData) {
   const user = await requireUser("privacy");
-  await checkAddressNow(String(fd.get("id")), user.id);
+  const said = await checkAddressNow(String(fd.get("id")), user.id);
   revalidatePath("/privacy");
+  return said;
 }
 
 /** Runs the whole background check now, through the routine, so the Routines page records the result too. */
 export async function sweepNow() {
   await requireUser("privacy");
-  await runRoutine("privacy_breach_sweep", true);
+  const said = await runRoutine("privacy_breach_sweep", true);
   revalidatePath("/privacy");
+  return said;
 }
 
 export async function refreshCatalogueNow() {
   await requireUser("privacy");
-  await runRoutine("privacy_catalogue", true);
+  const said = await runRoutine("privacy_catalogue", true);
   revalidatePath("/privacy");
+  return said;
 }
 
 /** Marks a finding as dealt with: password changed, two step sign in switched on, card replaced. */
@@ -134,14 +143,13 @@ const LOOKS_LIKE_EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
  */
 export async function addManyIdentities(fd: FormData) {
   const user = await requireUser("privacy");
-  const fallback = str(fd.get("kind")) ?? "email";
-  if (!KINDS[fallback]) return;
+  const fallback = str(fd.get("kind")) ?? "auto";
   const lines = (str(fd.get("list")) ?? "")
     .split(/[\r\n,;]+/).map((l) => l.trim()).filter(Boolean).slice(0, 500);
   if (!lines.length) return;
 
   const rows = lines.map((raw) => {
-    const kind = LOOKS_LIKE_EMAIL.test(raw) ? "email" : fallback;
+    const kind = fallback === "auto" || !KINDS[fallback] ? detectKind(raw) : LOOKS_LIKE_EMAIL.test(raw) ? "email" : fallback;
     if (kind === "email" && !LOOKS_LIKE_EMAIL.test(raw)) return null;
     return {
       ownerId: user.id, kind, ...identityFields(kind, raw),
@@ -164,6 +172,7 @@ export async function addManyIdentities(fd: FormData) {
     .returning({ id: t.privacyIdentities.id });
   await logPrivacy(user, "create", `${user.name} added ${added.length} details to the privacy list in one go`);
   revalidatePath("/privacy");
+  return `Added ${added.length} of ${lines.length}${added.length < lines.length ? ", the rest were already on the list" : ""}.`;
 }
 
 /**

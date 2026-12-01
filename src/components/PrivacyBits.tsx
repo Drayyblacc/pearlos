@@ -1,5 +1,5 @@
 "use client";
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useActionState, useState, type CSSProperties, type FormEvent, type ReactNode } from "react";
 
 /**
  * A button that asks first. Used for deleting a record, because these are the details a removal letter
@@ -98,5 +98,49 @@ export function CopyButton({ text, label = "Copy the letter" }: { text: string; 
         catch { setDone(false); }
       }}
     >{done ? "Copied" : label}</button>
+  );
+}
+
+/**
+ * A button that says what happened.
+ *
+ * Every action in this module hands back a sentence: what it added, what it found, why it could not.
+ * A plain form throws that away, so you press a button and nothing visibly happens, which is exactly
+ * how it felt before this existed.
+ */
+export function ActSay({ action, fields, className, title, children }: {
+  action: (fd: FormData) => Promise<string | void>;
+  fields: Record<string, string | number>;
+  className?: string; title?: string; children: ReactNode;
+}) {
+  const [said, run, pending] = useActionState<string | null, FormData>(
+    async (_prev, fd) => { const r = await action(fd); return typeof r === "string" ? r : null; },
+    null,
+  );
+  return (
+    <span className="row wrap" style={{ gap: 8 }}>
+      <form action={run} style={{ display: "contents" }}>
+        {Object.entries(fields).map(([k, v]) => <input key={k} type="hidden" name={k} value={String(v)} />)}
+        <button className={className} title={title} disabled={pending}>{pending ? "working…" : children}</button>
+      </form>
+      {said && <span className="faint" style={{ fontSize: 11, maxWidth: 420 }}>{said}</span>}
+    </span>
+  );
+}
+
+/** The same, for a whole form rather than one button. */
+export function FormSay({ action, className, style, children }: {
+  action: (fd: FormData) => Promise<string | void>;
+  className?: string; style?: CSSProperties; children: ReactNode;
+}) {
+  const [said, run, pending] = useActionState<string | null, FormData>(
+    async (_prev, fd) => { const r = await action(fd); return typeof r === "string" ? r : null; },
+    null,
+  );
+  return (
+    <>
+      <form action={run} className={className} style={style}>{children}</form>
+      {(said || pending) && <div className={said ? "flash ok" : "faint"} style={{ marginTop: 10 }}>{said ?? "Working…"}</div>}
+    </>
   );
 }

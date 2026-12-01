@@ -466,3 +466,29 @@ export function londonDate(d: Date | null | undefined) {
   const { y, m, d: day } = londonYmd(d);
   return `${y}-${String(m).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
 }
+
+const UK_POSTCODE = /^[A-Z]{1,2}\d[A-Z\d]?\s*\d[A-Z]{2}$/i;
+const STREETY = /\b(street|st|road|rd|lane|ln|avenue|ave|close|drive|way|court|place|terrace|crescent|grove|gardens?|flat|apartment|house)\b/i;
+
+/**
+ * Works out what you just typed, so the dropdown is a correction rather than a chore.
+ *
+ * Nobody wants to classify their own address before they are allowed to type it. The order matters:
+ * an identity number is checked before a name, because QQ123456C would otherwise read as a word.
+ */
+export function detectKind(raw: string, hasPostcode = false): string {
+  const v = raw.trim();
+  if (!v) return "address"; // only a postcode was filled in
+  if (/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(v)) return "email";
+  const bare = v.replace(/\s/g, "");
+  if (/^[A-Z]{2}\d{6}[A-D]$/i.test(bare)) return "nino";
+  // a date has to be tested before a phone number: 01/01/1990 is eight digits, and would otherwise
+  // be read as a phone number before the date check ever ran
+  if (/^\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}$/.test(v)) return "dob";
+  const digits = v.replace(/\D/g, "");
+  if (/^\+?[\d\s().-]+$/.test(v) && digits.length >= 7 && digits.length <= 15) return "phone";
+  if (UK_POSTCODE.test(v)) return "address";
+  if (hasPostcode || /^\d+[a-z]?[\s,]/i.test(v) || STREETY.test(v)) return "address";
+  if (/^[a-z][a-z'’-]+(\s+[a-z][a-z'’.-]+){1,3}$/i.test(v)) return "name";
+  return "username";
+}

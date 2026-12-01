@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  dedupeExposures, draftLetter, dueDatesFor, endOfLondonDay, londonDate, pickPrivacyContact, ukPostcode, londonYmd, maskOf, normaliseIdentity, parseBreachAnalytics,
+  dedupeExposures, detectKind, draftLetter, dueDatesFor, endOfLondonDay, londonDate, pickPrivacyContact, ukPostcode, londonYmd, maskOf, normaliseIdentity, parseBreachAnalytics,
   parseCheckEmail, parseHibpAccount, parseLeakCheck, tidyLeakFields, parseHibpCatalogue, parseXonCatalogue, plusCalendarMonths,
   requestTag, severityFor,
 } from "./privacytext";
@@ -348,5 +348,49 @@ describe("how details are written in a letter", () => {
     expect(londonDate(new Date("2019-05-31T23:00:00Z"))).toBe("2019-06-01");
     expect(londonDate(new Date("2019-01-15T00:00:00Z"))).toBe("2019-01-15");
     expect(londonDate(null)).toBeNull();
+  });
+});
+
+describe("working out what was typed", () => {
+  it("knows an email address", () => {
+    expect(detectKind("me@example.com")).toBe("email");
+    expect(detectKind("  Me.Name+tag@sub.example.co.uk ")).toBe("email");
+  });
+
+  it("knows a phone number in the shapes people actually write", () => {
+    expect(detectKind("07700 900123")).toBe("phone");
+    expect(detectKind("+44 7700 900123")).toBe("phone");
+    expect(detectKind("(0113) 496 0000")).toBe("phone");
+  });
+
+  it("knows an address by its number, its street word, or its postcode", () => {
+    expect(detectKind("12 Example Street, Leeds")).toBe("address");
+    expect(detectKind("Rose Cottage, Mill Lane")).toBe("address");
+    expect(detectKind("LS8 4JY")).toBe("address");
+    expect(detectKind("ls8 4jy")).toBe("address");
+  });
+
+  it("treats anything typed alongside a postcode as an address", () => {
+    expect(detectKind("Flat C", true)).toBe("address");
+  });
+
+  it("knows a National Insurance number before it mistakes it for a name", () => {
+    expect(detectKind("QQ 12 34 56 C")).toBe("nino");
+    expect(detectKind("qq123456c")).toBe("nino");
+  });
+
+  it("knows a date of birth", () => {
+    expect(detectKind("01/01/1990")).toBe("dob");
+    expect(detectKind("1-1-90")).toBe("dob");
+  });
+
+  it("treats two or more ordinary words as a name, and one odd word as a username", () => {
+    expect(detectKind("Jane Smith")).toBe("name");
+    expect(detectKind("Mary-Anne O'Brien")).toBe("name");
+    expect(detectKind("xX_gamer_99")).toBe("username");
+  });
+
+  it("falls back to an address when only a postcode was filled in", () => {
+    expect(detectKind("", true)).toBe("address");
   });
 });

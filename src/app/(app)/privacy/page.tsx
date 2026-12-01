@@ -5,9 +5,10 @@ import { db, t } from "@/db";
 import { getSettings } from "@/lib/settings";
 import { PageHead } from "@/components/ui";
 import { Act } from "@/components/Act";
-import { ConfirmButton, CopyButton, PasswordCheck } from "@/components/PrivacyBits";
+import { ActSay, ConfirmButton, CopyButton, FormSay, PasswordCheck } from "@/components/PrivacyBits";
 import { ago, date } from "@/lib/format";
 import { breachChecksPaused, ensurePrivacyTargets, mine } from "@/lib/privacy";
+import { getSecret } from "@/lib/secrets";
 import { tidyLeakFields } from "@/lib/privacytext";
 import {
   addIdentity, addManyIdentities, checkOneNow, deleteIdentity, discardDraft, draftRequest, findContact,
@@ -22,6 +23,12 @@ const KIND_LABEL: Record<string, string> = {
   dob: "Date of birth", nino: "National Insurance number", passport: "Passport number",
   driving_licence: "Driving licence number", username: "Username",
 };
+
+// What can actually be looked up, and with what. The free databases only accept an email address:
+// a phone number comes back "could not determine search type" and a name "invalid characters".
+// A paid LeakCheck key adds phone and username. Everything else is only ever used to write letters.
+const FREE_SEARCHABLE = ["email"];
+const PAID_SEARCHABLE = ["email", "phone", "username"];
 
 const SOURCE_LABEL: Record<string, string> = {
   xon_check: "the free breach database", xon_analytics: "the free breach database, detailed answer",
@@ -91,6 +98,8 @@ export default async function PrivacyPage() {
 
   const [cat] = await db.select({ n: sql<number>`count(*)::int`, at: sql<Date | null>`max(${t.privacyBreaches.fetchedAt})` }).from(t.privacyBreaches);
   const paused = await breachChecksPaused();
+  const paidKey = !!(await getSecret("LEAKCHECK_API_KEY"));
+  const canSearch = (kind: string) => (paidKey ? PAID_SEARCHABLE : FREE_SEARCHABLE).includes(kind);
   const settings = await getSettings();
   const copyTo = (settings.backup?.copyTo ?? "").trim();
 
@@ -107,8 +116,8 @@ export default async function PrivacyPage() {
         title="Privacy"
         sub="Find where your personal details have been exposed, ask for them to be removed, and keep track of who actually does it."
       >
-        <Act action={sweepNow} fields={{}} className="btn sm primary"><Search /> Check my addresses</Act>
-        <Act action={refreshCatalogueNow} fields={{}} className="btn sm ghost"><RefreshCw /> Refresh breach list</Act>
+        <ActSay action={sweepNow} fields={{}} className="btn sm primary"><Search /> Check my addresses</ActSay>
+        <ActSay action={refreshCatalogueNow} fields={{}} className="btn sm ghost"><RefreshCw /> Refresh breach list</ActSay>
       </PageHead>
 
       {paused && (
@@ -170,19 +179,20 @@ export default async function PrivacyPage() {
       <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-head">
           <span className="h2">Your details</span>
-          <span className="faint">Only email addresses can be checked against a breach database. The rest are here so a removal letter can name them.</span>
+          <span className="faint">{paidKey ? "Email addresses, phone numbers and usernames can be checked. The rest are here so a removal letter can name them." : "Only email addresses can be checked for free. Phone numbers and usernames need a LeakCheck key; the rest are here so a removal letter can name them."}</span>
         </div>
 
-        <form action={addIdentity} className="row wrap" style={{ gap: 12, marginBottom: 16 }}>
+        <FormSay action={addIdentity} className="row wrap" style={{ gap: 12, marginBottom: 16 }}>
           <label className="field" style={{ minWidth: 170 }}>
             <span>What is it</span>
-            <select className="select" name="kind" defaultValue="email">
+            <select className="select" name="kind" defaultValue="auto">
+              <option value="auto">Work it out for me</option>
               {Object.entries(KIND_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
             </select>
           </label>
           <label className="field" style={{ minWidth: 240, flex: 1 }}>
             <span>The detail itself</span>
-            <input className="input" name="value" placeholder="you@example.com, or 12 Example Street, Leeds" required />
+            <input className="input" name="value" placeholder="you@example.com, or 12 Example Street, Leeds" />
           </label>
           <label className="field" style={{ minWidth: 130 }}>
             <span>Your name for it</span>
@@ -201,14 +211,14 @@ export default async function PrivacyPage() {
             <input className="input" type="date" name="validTo" />
           </label>
           <button className="btn primary">Add</button>
-        </form>
+        </FormSay>
         <p className="faint" style={{ marginTop: -8, marginBottom: 12 }}>
           Old addresses matter: they are how brokers tie records together, so adding where you used to live makes a removal request far more effective. Identity numbers are stored locked and shown only as the last four characters.
         </p>
 
         <details style={{ marginBottom: 16 }}>
           <summary className="linkish" style={{ cursor: "pointer" }}>Paste a whole list at once</summary>
-          <form action={addManyIdentities} className="stack" style={{ gap: 10, marginTop: 12 }}>
+          <FormSay action={addManyIdentities} className="stack" style={{ gap: 10, marginTop: 12 }}>
             <p className="faint" style={{ margin: 0 }}>
               One per line. Export the addresses from your password manager and paste the lot: old ones matter most,
               because they are the ones still sitting in leaks you have forgotten about. Anything that looks like an
@@ -217,14 +227,15 @@ export default async function PrivacyPage() {
             <textarea className="textarea" name="list" rows={6} placeholder={"you@example.com\nold.address@hotmail.com\nuni.account@student.ac.uk"} required />
             <div className="row wrap" style={{ gap: 12 }}>
               <label className="field" style={{ minWidth: 220 }}>
-                <span>Anything that is not an email address is a</span>
-                <select className="select" name="kind" defaultValue="email">
+                <span>Lines that are not obvious are a</span>
+                <select className="select" name="kind" defaultValue="auto">
+                  <option value="auto">Work it out for each line</option>
                   {Object.entries(KIND_LABEL).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
                 </select>
               </label>
               <button className="btn primary">Add them all</button>
             </div>
-          </form>
+          </FormSay>
         </details>
 
         {identities.length === 0
@@ -265,15 +276,17 @@ export default async function PrivacyPage() {
                         {showFailure && <div className="faint" style={{ fontSize: 11, marginTop: 4 }}>{failed?.error}</div>}
                       </td>
                       <td>
-                        {i.kind === "email"
-                          ? <Act action={toggleMonitor} fields={{ id: i.id, on: i.monitor ? "0" : "1" }} className="btn sm ghost" title={i.monitor ? "Stop checking this address" : "Check this address"}>
+                        {canSearch(i.kind)
+                          ? <Act action={toggleMonitor} fields={{ id: i.id, on: i.monitor ? "0" : "1" }} className="btn sm ghost" title={i.monitor ? "Stop checking this one" : "Check this one"}>
                               {i.monitor ? <><Eye /> on</> : <><EyeOff /> off</>}
                             </Act>
-                          : <span className="faint">not checkable</span>}
+                          : PAID_SEARCHABLE.includes(i.kind)
+                            ? <span className="pill amber" title="The free breach databases only accept email addresses. A LeakCheck key, about $9.99 a month, adds phone numbers and usernames. Add it in Settings, Connections.">needs a paid key</span>
+                            : <span className="faint" title="No breach database can be searched by this. It is here so a removal letter can name it.">used in letters</span>}
                       </td>
                       <td>
                         <div className="row" style={{ gap: 8, justifyContent: "flex-end" }}>
-                          {i.kind === "email" && <Act action={checkOneNow} fields={{ id: i.id }} className="btn sm ghost" title="Check this one now"><Search /></Act>}
+                          {canSearch(i.kind) && <ActSay action={checkOneNow} fields={{ id: i.id }} className="btn sm ghost" title="Check this one now"><Search /></ActSay>}
                           <ConfirmButton action={deleteIdentity} fields={{ id: i.id }} className="btn sm ghost" title="Remove from the list"
                             confirm="Remove this from your privacy list? Any breach findings for it go too. Letters already sent are kept.">
                             <Trash2 />
@@ -377,9 +390,9 @@ export default async function PrivacyPage() {
               </form>
               <div className="row wrap" style={{ gap: 8, marginTop: 10 }}>
                 <span className="faint" style={{ fontSize: 11 }}>Once you have actually sent it, say how, and the one month starts:</span>
-                <Act action={markSent} fields={{ id: r.id, how: "email" }} className="btn sm primary">sent by email</Act>
-                <Act action={markSent} fields={{ id: r.id, how: "web_form" }} className="btn sm primary">submitted their form</Act>
-                <Act action={markSent} fields={{ id: r.id, how: "post" }} className="btn sm ghost">posted it</Act>
+                <ActSay action={markSent} fields={{ id: r.id, how: "email" }} className="btn sm primary">sent by email</ActSay>
+                <ActSay action={markSent} fields={{ id: r.id, how: "web_form" }} className="btn sm primary">submitted their form</ActSay>
+                <ActSay action={markSent} fields={{ id: r.id, how: "post" }} className="btn sm ghost">posted it</ActSay>
               </div>
             </div>
           ))}
@@ -432,7 +445,7 @@ export default async function PrivacyPage() {
                     <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
                       {openFor.has(g.id)
                         ? <span className="pill violet">letter started</span>
-                        : <Act action={draftRequest} fields={{ targetId: g.id }} className="btn sm primary" title="Write the letter, using the details you have entered">draft a letter</Act>}
+                        : <ActSay action={draftRequest} fields={{ targetId: g.id }} className="btn sm primary" title="Write the letter, using the details you have entered">draft a letter</ActSay>}
                     </div>
                   </td>
                   <td>
@@ -444,7 +457,7 @@ export default async function PrivacyPage() {
                     {g.website && !g.formUrl && <div className="faint" style={{ fontSize: 11 }}><a className="linkish" href={g.website} target="_blank" rel="noreferrer">their site</a></div>}
                     {!g.contactVerifiedAt && (
                       <div className="row wrap" style={{ gap: 6, marginTop: 6 }}>
-                        <Act action={findContact} fields={{ targetId: g.id }} className="btn sm ghost" title="Read their website and look for the address data protection requests go to">find the address</Act>
+                        <ActSay action={findContact} fields={{ targetId: g.id }} className="btn sm ghost" title="Read their website and look for the address data protection requests go to">find the address</ActSay>
                         {g.jurisdiction === "UK" && <a className="linkish" style={{ fontSize: 11 }} href={icoRegisterSearch(g.name)} target="_blank" rel="noreferrer">ICO register</a>}
                       </div>
                     )}
