@@ -46,3 +46,4 @@ backups/
 .local/
 .move/
 *.tgz
+.claude/
