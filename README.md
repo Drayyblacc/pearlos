@@ -212,9 +212,9 @@ Set `APP_NAME` and `NEXT_PUBLIC_APP_NAME` in `.env` and rebuild.
 
 ## Mail: signatures, Gmail by button, and seeing what was opened
 
-**Saved signatures.** Inbox, Add or manage, Saved signatures. Save as many as you like, each with a name. When writing an email pick one from the Signature list, or pick No signature. A mailbox can also keep a standing signature of its own; the buttons under that box copy a saved one in.
+**The inbox.** Laid out as mail programs are: mailboxes and folders on the left, the message list in the middle with the opening words of each message, and the open message on the right. Above an open message: Reply, Reply all, Forward (the original's files go with it), Delete (moves to the deleted folder, nothing is removed for good), Unread, Flag, Move to, and Pictures. New email opens the writing form in the same place, with To, Cc, Bcc, formatting buttons and attachments.
 
-**Which mailbox, and what is unread.** The bar above the message list names the mailbox on screen, whether it is personal or business, the folder, and how many messages are unread. Unread messages carry a dot and bold text. Unread only narrows the list. Mark as unread on a message puts the mark back.
+**Saved signatures.** Inbox, Add or manage, Saved signatures. A signature can be typed with formatting, pasted from Word or Outlook, brought in from a Word file (.docx), or be a picture such as a logo or a whole designed signature saved as an image. Pictures are stored inside the signature and travel inside each email, so the reader sees them without loading anything. Each mailbox can be given one as its own; a different one, or none, can be picked per email. Pictures copied out of Word do not come across in a paste, which is how Word copies them: add them with the Picture button. A plain note with no designed signature still goes out as a plain email.
 
 **Gmail with Continue with Google.** One time setup by the owner:
 

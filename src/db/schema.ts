@@ -231,6 +231,8 @@ export const mailAccounts = pgTable("mail_accounts", {
   auth: text("auth").default("password").notNull(),
   // added to the end of every email sent from this mailbox
   signature: text("signature"),
+  // a saved signature used for this mailbox unless another is picked when writing. Wins over the plain one above
+  defaultSignatureId: text("default_signature_id"),
   // the inbox agent reads new mail from watched mailboxes
   watch: boolean("watch").default(false).notNull(),
   lastUid: integer("last_uid"),
@@ -247,7 +249,10 @@ export const mailSignatures = pgTable("mail_signatures", {
   id: id(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
+  // the plain words, used for the text version of an email and wherever a design cannot be shown
   body: text("body").notNull(),
+  // the designed version: formatting, tables and pictures (pictures are held inside it). Empty for a plain text signature
+  html: text("html"),
   createdAt: created(),
 });
 export type MailSignature = typeof mailSignatures.$inferSelect;

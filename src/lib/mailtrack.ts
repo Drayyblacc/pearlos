@@ -3,9 +3,6 @@ import { randomBytes } from "node:crypto";
 import { and, eq, inArray, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { getSettings } from "./settings";
-import { trackedHtml } from "./mailtrackhtml";
-
-export { trackedHtml };
 
 /** The public address the opened marker is loaded from, or null when opens are not being recorded. */
 export async function trackBase() {

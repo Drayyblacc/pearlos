@@ -1,7 +1,9 @@
 "use client";
-import { useActionState, useState } from "react";
-import { Send, Paperclip, PlugZap, Lock, Briefcase, Eye, Trash2, PenLine } from "lucide-react";
-import { addMailAccount, deleteSignature, saveSignature, saveTrackBase, sendFromMailbox, updateMailbox, type MailState } from "@/actions/mail";
+import { useActionState, useEffect, useState } from "react";
+import { Send, Paperclip, PlugZap, Lock, Briefcase, Eye, Trash2, PenLine, X } from "lucide-react";
+import Link from "next/link";
+import { RichEditor } from "./RichEditor";
+import { addMailAccount, deleteSignature, importWordSignature, saveSignature, saveTrackBase, sendFromMailbox, signaturePreview, updateMailbox, type MailState } from "@/actions/mail";
 
 const PRESETS: Record<string, { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }> = {
   "20i": { imapHost: "imap.stackmail.com", imapPort: 993, smtpHost: "smtp.stackmail.com", smtpPort: 465 },
@@ -82,57 +84,86 @@ export function AddMailboxForm({ colleagues }: { colleagues: Person[] }) {
 
 type SavedSignature = { id: string; name: string };
 
-export function ComposeForm({ accountId, from, to = "", subject = "", body = "", inReplyTo, references, compact, signatures = [], hasDefaultSignature = false, canTrack = false }: {
-  accountId: string; from: string; to?: string; subject?: string; body?: string; inReplyTo?: string; references?: string; compact?: boolean;
-  signatures?: SavedSignature[]; hasDefaultSignature?: boolean; canTrack?: boolean;
+/**
+ * Writing an email, laid out the way mail programs do it: Send at the top, who it goes to, the subject, then a
+ * white writing area with formatting. The chosen signature is shown underneath exactly as it will be added.
+ */
+export function ComposeForm({ accountId, from, folder = "INBOX", to = "", cc = "", subject = "", html = "", inReplyTo, references, forwardUid, forwardFiles = [], signatures = [], defaultSignatureName, canTrack = false, closeHref, title = "New message" }: {
+  accountId: string; from: string; folder?: string; to?: string; cc?: string; subject?: string; html?: string; inReplyTo?: string; references?: string;
+  forwardUid?: number; forwardFiles?: string[]; signatures?: SavedSignature[]; defaultSignatureName?: string | null; canTrack?: boolean; closeHref?: string; title?: string;
 }) {
   const [state, action, pending] = useActionState<MailState, FormData>(sendFromMailbox, undefined);
   const v = state?.values;
-  if (v) { to = v.to; subject = v.subject; body = v.body; }
+  let bcc = "";
+  if (v) { to = v.to; cc = v.cc; bcc = v.bcc; subject = v.subject; html = v.html; }
+  const [more, setMore] = useState(!!cc || !!bcc);
+  const [pick, setPick] = useState(defaultSignatureName ? "default" : signatures[0]?.id ?? "none");
+  const [sig, setSig] = useState("");
+  useEffect(() => {
+    let live = true;
+    if (pick === "none") { setSig(""); return; }
+    signaturePreview(accountId, pick).then((h) => { if (live) setSig(h); }).catch(() => {});
+    return () => { live = false; };
+  }, [accountId, pick]);
   return (
-    <form action={action} className="stack">
-      {state?.error && <div className="flash">{state.error}</div>}
-      <input type="hidden" name="accountId" value={accountId} />
+    <form action={action} className="compose">
+      <div className="compose-top">
+        <button className="btn primary" disabled={pending}><Send /> {pending ? "Sending..." : "Send"}</button>
+        <span className="compose-title">{title}</span>
+        <label className="btn sm" title="Attach files, up to 20 MB in total"><Paperclip /> Attach<input type="file" name="files" multiple hidden onChange={(e) => { const n = e.target.files?.length ?? 0; const l = e.target.closest("form")?.querySelector(".compose-files"); if (l) l.textContent = n ? Array.from(e.target.files!).map((f) => f.name).join(", ") : ""; }} /></label>
+        {closeHref && <Link href={closeHref} className="icon-btn" title="Close without sending. What you typed is not kept."><X /></Link>}
+      </div>
+      {state?.error && <div className="flash" style={{ margin: "0 0 8px" }}>{state.error}</div>}
+      <input type="hidden" name="accountId" value={accountId} /><input type="hidden" name="folder" value={folder} />
       {inReplyTo && <input type="hidden" name="inReplyTo" value={inReplyTo} />}
       {references && <input type="hidden" name="references" value={references} />}
-      <input className="input" name="to" placeholder="To" defaultValue={to} key={"t" + to} required />
-      {!compact && <input className="input" name="cc" placeholder="Cc" defaultValue={v?.cc} key={"c" + (v?.cc ?? "")} />}
-      <input className="input" name="subject" placeholder="Subject" defaultValue={subject} key={"s" + subject} />
-      <textarea className="textarea" name="body" placeholder="Message" defaultValue={body} key={"b" + body.length + (v ? "v" : "")} style={{ minHeight: compact ? 140 : 200 }} />
-      <div className="field"><label><PenLine size={12} /> Signature</label>
-        <select className="select" name="signature" defaultValue={hasDefaultSignature || !signatures.length ? "default" : signatures[0].id}>
-          {hasDefaultSignature && <option value="default">This mailbox&apos;s own signature</option>}
-          {signatures.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
-          <option value="none">No signature</option>
-        </select>
-        {!hasDefaultSignature && !signatures.length && <span className="faint" style={{ fontSize: 12 }}>None saved yet. Save one under Add or manage and it appears here.</span>}
+      {forwardUid ? <input type="hidden" name="forwardUid" value={forwardUid} /> : null}
+      <div className="compose-line"><span>From</span><b>{from}</b></div>
+      <div className="compose-line"><span>To</span><input name="to" defaultValue={to} key={"t" + to} required autoComplete="off" />
+        {!more && <button type="button" className="compose-more" onClick={() => setMore(true)}>Cc Bcc</button>}</div>
+      {more && <div className="compose-line"><span>Cc</span><input name="cc" defaultValue={cc} key={"c" + cc} autoComplete="off" /></div>}
+      {more && <div className="compose-line"><span>Bcc</span><input name="bcc" defaultValue={bcc} key={"bc" + bcc} autoComplete="off" /></div>}
+      <div className="compose-line"><span>Subject</span><input name="subject" defaultValue={subject} key={"s" + subject} autoComplete="off" /></div>
+      <div className="compose-files faint" style={{ fontSize: 12 }} />
+      {forwardFiles.length > 0 && <div className="faint" style={{ fontSize: 12 }}><Paperclip size={11} /> Goes with it: {forwardFiles.join(", ")}</div>}
+      <RichEditor name="html" initial={html} minHeight={220} placeholder="Write your message" />
+      <div className="compose-foot">
+        <label className="compose-sig"><PenLine size={13} /> Signature
+          <select className="select" name="signature" value={pick} onChange={(e) => setPick(e.target.value)}>
+            {defaultSignatureName && <option value="default">{defaultSignatureName} (this mailbox&apos;s own)</option>}
+            {signatures.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            <option value="none">No signature</option>
+          </select></label>
+        {canTrack && <label className="check" title="Adds an invisible image to this email. You are told when the reader's mail program loads it."><input type="checkbox" name="track" /> <Eye size={14} /> Tell me when it is opened</label>}
       </div>
-      <label className="check"><Paperclip size={14} /> <input type="file" name="files" multiple /></label>
-      {canTrack && <label className="check" title="Adds an invisible image to this email. You are told when the reader's mail program loads it."><input type="checkbox" name="track" /> <Eye size={14} /> Tell me when it is opened</label>}
-      <button className="btn primary" disabled={pending}><Send /> {pending ? "Sending..." : `Send from ${from}`}</button>
+      {sig ? <div><div className="faint" style={{ fontSize: 11.5, margin: "2px 0 4px" }}>Added under your message:</div><div className="sig-preview" dangerouslySetInnerHTML={{ __html: sig }} /></div>
+        : !defaultSignatureName && !signatures.length ? <span className="faint" style={{ fontSize: 12 }}>No signature saved yet. Make one under Add or manage.</span> : null}
     </form>
   );
 }
 
 export function MailboxSettings({ m, colleagues, canChangeScope, saved = [] }: {
-  m: { id: string; email: string; label: string; signature: string | null; watch: boolean; lastCheckedAt: string | null; lastError: string | null; scope: "PERSONAL" | "BUSINESS"; sharedWith: string[] };
-  colleagues: Person[]; canChangeScope: boolean; saved?: { id: string; name: string; body: string }[];
+  m: { id: string; email: string; label: string; signature: string | null; defaultSignatureId: string | null; watch: boolean; lastCheckedAt: string | null; lastError: string | null; scope: "PERSONAL" | "BUSINESS"; sharedWith: string[] };
+  colleagues: Person[]; canChangeScope: boolean; saved?: { id: string; name: string }[];
 }) {
   const [state, action, pending] = useActionState<MailState, FormData>(updateMailbox, undefined);
   const [sig, setSig] = useState(m.signature ?? "");
+  const mine = saved;
   return (
     <form action={action} className="stack" style={{ gap: 10 }}>
       <input type="hidden" name="id" value={m.id} />
       <AccessPicker scope={m.scope} shared={m.sharedWith} colleagues={colleagues} canChangeScope={canChangeScope} />
       <div className="field"><label>Name shown on sent mail</label><input className="input" name="label" defaultValue={m.label} /></div>
-      <div className="field"><label>Email signature (added to every email sent from {m.email})</label>
-        <textarea className="textarea" name="signature" value={sig} onChange={(e) => setSig(e.target.value)} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} />
-        {saved.length > 0 && (
-          <div className="row wrap" style={{ marginTop: 6 }}>
-            <span className="faint" style={{ fontSize: 12 }}>Use a saved one:</span>
-            {saved.map((g) => <button key={g.id} type="button" className="btn sm" onClick={() => setSig(g.body)}>{g.name}</button>)}
-          </div>
-        )}</div>
+      {mine.length > 0 && (
+        <div className="field"><label>Signature for {m.email}</label>
+          <select className="select" name="defaultSignatureId" defaultValue={m.defaultSignatureId && mine.some((g) => g.id === m.defaultSignatureId) ? m.defaultSignatureId : ""}>
+            <option value="">{m.defaultSignatureId && !mine.some((g) => g.id === m.defaultSignatureId) ? "Keep the one a colleague set" : "The plain one typed below, if any"}</option>
+            {mine.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          </select>
+          <span className="faint" style={{ fontSize: 12 }}>A saved signature keeps its design and pictures. It is used on every email from this mailbox, including replies the inbox agent sends, unless another is picked when writing.</span></div>
+      )}
+      <div className="field"><label>Plain signature (used when no saved one is chosen above)</label>
+        <textarea className="textarea" name="signature" value={sig} onChange={(e) => setSig(e.target.value)} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} /></div>
       <label className="check"><input type="checkbox" name="watch" defaultChecked={m.watch} /> Inbox agent watches this mailbox and drafts replies for approval</label>
       {m.watch && <span className="faint" style={{ fontSize: 12 }}>{m.lastError ? <span style={{ color: "var(--red)" }}>Last check failed: {m.lastError}</span> : m.lastCheckedAt ? `Last checked ${new Date(m.lastCheckedAt).toLocaleString("en-GB")}` : "Waiting for the first check"}</span>}
       <div className="row"><button className="btn sm primary" disabled={pending}>{pending ? "Saving..." : "Save mailbox"}</button>
@@ -141,24 +172,26 @@ export function MailboxSettings({ m, colleagues, canChangeScope, saved = [] }: {
   );
 }
 
-/** Signatures a person keeps to reuse: pick one when writing, or copy one in as a mailbox's standing signature. */
-export function SignatureManager({ saved }: { saved: { id: string; name: string; body: string }[] }) {
+/** Signatures a person keeps to reuse: designed with formatting and pictures, pasted in, or brought in from a Word file. */
+export function SignatureManager({ saved }: { saved: { id: string; name: string; body: string; html: string | null }[] }) {
   return (
     <div className="stack">
-      {saved.length === 0 && <div className="faint" style={{ fontSize: 13 }}>None saved yet. Add one below, then pick it whenever you write an email.</div>}
+      {saved.length === 0 && <div className="faint" style={{ fontSize: 13 }}>None saved yet. Make one below, then pick it whenever you write an email.</div>}
       {saved.map((g) => <SignatureRow key={g.id} g={g} />)}
       <SignatureRow />
     </div>
   );
 }
 
-function SignatureRow({ g }: { g?: { id: string; name: string; body: string } }) {
+function SignatureRow({ g }: { g?: { id: string; name: string; body: string; html: string | null } }) {
   const [state, action, pending] = useActionState<MailState, FormData>(saveSignature, undefined);
+  const start = g ? g.html ?? g.body.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>") : "";
   const form = (
     <form action={action} className="stack" style={{ gap: 8 }} key={g ? g.id : state?.ok ? "added" + Date.now() : "new"}>
       {g && <input type="hidden" name="id" value={g.id} />}
       <div className="field"><label>Name, for you to recognise it</label><input className="input" name="name" defaultValue={g?.name} placeholder="Confluxus formal" maxLength={60} required /></div>
-      <div className="field"><label>Signature</label><textarea className="textarea" name="body" defaultValue={g?.body} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} required /></div>
+      <div className="field"><label>Signature</label>
+        <RichEditor name="html" initial={start} minHeight={130} placeholder="Type it, paste it from Word or Outlook, or use the buttons to add a picture or bring in a Word file" importWord={importWordSignature} /></div>
       <div className="row"><button className="btn sm primary" disabled={pending}>{pending ? "Saving..." : g ? "Save changes" : "Save signature"}</button>
         {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}{state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}</div>
     </form>
@@ -167,7 +200,8 @@ function SignatureRow({ g }: { g?: { id: string; name: string; body: string } })
   return (
     <details style={{ padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
       <summary className="row between" style={{ cursor: "pointer", listStyle: "none" }}>
-        <div style={{ minWidth: 0 }}><b>{g.name}</b><div className="faint" style={{ fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{g.body.split("\n").slice(0, 2).join(" · ")}</div></div>
+        <div style={{ minWidth: 0 }}><b>{g.name}</b>{g.html && /<img\b/i.test(g.html) && <span className="pill" style={{ marginLeft: 6 }}>with picture</span>}
+          <div className="faint" style={{ fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{g.body.split("\n").slice(0, 2).join(" · ")} · click to edit</div></div>
         <form action={deleteSignature}><input type="hidden" name="id" value={g.id} /><button className="icon-btn" title="Delete this signature"><Trash2 /></button></form>
       </summary>
       <div style={{ marginTop: 10 }}>{form}</div>

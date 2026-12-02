@@ -7,7 +7,8 @@ import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { encrypt } from "@/lib/crypto";
-import { mailAccountFor, markUnread, sendMail, testMailAccount } from "@/lib/mail";
+import { allAttachments, defaultSignature, mailAccountFor, markUnread, moveMessage, sendMail, setFlagged, testMailAccount, trashMessage, type Sig } from "@/lib/mail";
+import { cleanHtml, hasDesign, htmlToText } from "@/lib/mailhtml";
 import { getSettings, saveSettings } from "@/lib/settings";
 import { str } from "@/lib/format";
 import { assertPublicHost } from "@/lib/netguard";
@@ -89,37 +90,72 @@ export async function removeMailAccount(fd: FormData) {
   revalidatePath("/inbox");
 }
 
+/** The signature picked on the writing form: the mailbox's own, none, or one of this person's saved ones. */
+async function pickedSignature(userId: string, pick: string): Promise<Sig | null | undefined> {
+  if (pick === "none") return null;
+  if (pick === "default") return undefined;
+  const [saved] = await db.select().from(t.mailSignatures).where(and(eq(t.mailSignatures.id, pick), eq(t.mailSignatures.userId, userId)));
+  return saved ? { text: saved.body, html: saved.html } : undefined;
+}
+
 export async function sendFromMailbox(_: MailState, fd: FormData): Promise<MailState> {
   const user = await requireUser("inbox");
   const acc = await mailAccountFor(user, String(fd.get("accountId")));
   if (!acc) return { error: "Mailbox not found." };
-  const to = str(fd.get("to")), subject = str(fd.get("subject")) ?? "", text = str(fd.get("body")) ?? "";
-  const values = { to: to ?? "", cc: str(fd.get("cc")) ?? "", subject, body: text };
+  const to = str(fd.get("to")), subject = str(fd.get("subject")) ?? "";
+  // the writing box sends what was typed with its formatting. Formatting is only kept when there is some, so a plain note still goes out as a plain email
+  const typed = String(fd.get("html") ?? "");
+  if (typed.length > 3_000_000) return { error: "That message is too large to send. Remove some pictures from it and attach them as files instead." };
+  const html = typed ? cleanHtml(typed) : "";
+  const text = html ? htmlToText(html) : str(fd.get("body")) ?? "";
+  const values = { to: to ?? "", cc: str(fd.get("cc")) ?? "", bcc: str(fd.get("bcc")) ?? "", subject, body: text, html };
   if (!to) return { error: "Add a recipient.", values };
   const files = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
   if (files.reduce((a, f) => a + f.size, 0) > 20 * 1024 * 1024) return { error: "Attachments are limited to 20 MB in total. Please attach the files again.", values };
-  const attachments = await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()) })));
-  // which signature: the mailbox's own, none, or one of this person's saved ones
-  const pick = str(fd.get("signature")) ?? "default";
-  let signature: string | null | undefined;
-  if (pick === "none") signature = null;
-  else if (pick !== "default") {
-    const [saved] = await db.select().from(t.mailSignatures).where(and(eq(t.mailSignatures.id, pick), eq(t.mailSignatures.userId, user.id)));
-    if (saved) signature = saved.body;
-  }
+  const attachments: { filename: string; content: Buffer }[] = await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()) })));
+  const folder = String(fd.get("folder") || "INBOX");
   try {
+    // forwarding passes on the files that came with the original
+    const fwd = Number(fd.get("forwardUid"));
+    if (fwd) attachments.push(...(await allAttachments(acc, folder, fwd)));
     await sendMail(acc, {
-      to, cc: str(fd.get("cc")) ?? undefined, subject, text, attachments,
+      to, cc: str(fd.get("cc")) ?? undefined, bcc: str(fd.get("bcc")) ?? undefined, subject, text, html: hasDesign(html) ? html : undefined, attachments,
       inReplyTo: str(fd.get("inReplyTo")) ?? undefined, references: str(fd.get("references")) ?? undefined,
-    }, { signature, trackFor: fd.get("track") === "on" ? user.id : undefined });
+    }, { signature: await pickedSignature(user.id, str(fd.get("signature")) ?? "default"), trackFor: fd.get("track") === "on" ? user.id : undefined });
   } catch (e) {
     return { error: `Send failed: ${(e as Error).message}. Please attach any files again.`, values };
   }
   // what is sent from a personal mailbox stays out of the activity log; only the fact that something was sent is recorded
   await logActivity(acc.scope === "PERSONAL"
     ? { userId: user.id, action: "create", entity: "email", summary: `${user.name} sent an email from a personal mailbox` }
-    : { userId: user.id, action: "create", entity: "email", summary: `${user.name} sent an email from ${acc.email} to ${to}: "${subject}"`, meta: { from: acc.email, to, subject, body: text, attachments: files.map((f) => f.name) } });
-  redirect(`/inbox?src=${acc.id}&sent=1`);
+    : { userId: user.id, action: "create", entity: "email", summary: `${user.name} sent an email from ${acc.email} to ${to}: "${subject}"`, meta: { from: acc.email, to, subject, body: text, attachments: attachments.map((f) => f.filename) } });
+  redirect(`/inbox?src=${acc.id}&folder=${encodeURIComponent(folder)}&sent=1`);
+}
+
+/** What will be added under the message for the signature picked, so it can be seen before sending. */
+export async function signaturePreview(accountId: string, pick: string): Promise<string> {
+  const user = await requireUser("inbox");
+  const acc = await mailAccountFor(user, accountId);
+  if (!acc) return "";
+  const chosen = await pickedSignature(user.id, pick);
+  const sig = chosen === undefined ? await defaultSignature(acc) : chosen;
+  if (!sig) return "";
+  return sig.html ? cleanHtml(sig.html) : cleanHtml(sig.text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>"));
+}
+
+/** Reads a Word file and hands back its contents as a design for the signature box. Nothing is saved until Save is pressed. */
+export async function importWordSignature(fd: FormData): Promise<{ html?: string; error?: string }> {
+  await requireUser("inbox");
+  const f = fd.get("file");
+  if (!(f instanceof File) || !f.size) return { error: "Choose a Word file." };
+  if (!/\.docx$/i.test(f.name)) return { error: "That is not a .docx file. In Word use Save As and pick Word Document (.docx). Older .doc files cannot be read." };
+  if (f.size > 4 * 1024 * 1024) return { error: "That file is over 4 MB, which is too large for a signature. Shrink its pictures first." };
+  try {
+    const mammoth = await import("mammoth");
+    const out = await mammoth.convertToHtml({ buffer: Buffer.from(await f.arrayBuffer()) });
+    const html = cleanHtml(out.value);
+    return html ? { html } : { error: "Nothing readable was found in that file." };
+  } catch { return { error: "That file could not be read as a Word document." }; }
 }
 
 export async function updateMailbox(_: MailState, fd: FormData): Promise<MailState> {
@@ -129,11 +165,21 @@ export async function updateMailbox(_: MailState, fd: FormData): Promise<MailSta
   if (!acc || !canManage(user, acc)) return { error: "Mailbox not found." };
   const watch = fd.get("watch") === "on";
   const signature = String(fd.get("signature") ?? "").replace(/\r\n/g, "\n").trim() || null;
+  // a saved signature can only be set by the person it belongs to; anyone else managing the mailbox leaves it as it is
+  const wanted = str(fd.get("defaultSignatureId"));
+  let defaultSignatureId = acc.defaultSignatureId;
+  if (fd.has("defaultSignatureId")) {
+    if (!wanted) defaultSignatureId = null;
+    else if (wanted !== acc.defaultSignatureId) {
+      const [mine] = await db.select({ id: t.mailSignatures.id }).from(t.mailSignatures).where(and(eq(t.mailSignatures.id, wanted), eq(t.mailSignatures.userId, user.id)));
+      if (mine) defaultSignatureId = mine.id;
+    }
+  }
   // only the person who connected a mailbox can change whether it is personal or business
   const scope = acc.userId === user.id && fd.get("scope") ? (fd.get("scope") === "BUSINESS" ? "BUSINESS" : "PERSONAL") : acc.scope;
   const share = scope === "BUSINESS" ? await pickedColleagues(fd, acc.userId) : { ids: [] as string[], names: [] as string[], nameOf: (x: string) => x };
   await db.update(t.mailAccounts).set({
-    label: str(fd.get("label")) ?? acc.label, signature, watch, scope, sharedWith: share.ids,
+    label: str(fd.get("label")) ?? acc.label, signature, defaultSignatureId, watch, scope, sharedWith: share.ids,
     // starting to watch begins from the newest message, so old mail is never processed
     ...(watch && !acc.watch ? { lastUid: null, uidValidity: null, lastError: null } : {}),
   }).where(eq(t.mailAccounts.id, id));
@@ -154,28 +200,47 @@ export async function updateMailbox(_: MailState, fd: FormData): Promise<MailSta
 export async function saveSignature(_: MailState, fd: FormData): Promise<MailState> {
   const user = await requireUser("inbox");
   const name = (str(fd.get("name")) ?? "").slice(0, 60);
-  const body = String(fd.get("body") ?? "").replace(/\r\n/g, "\n").trim().slice(0, 4000);
-  if (!name || !body) return { error: "Give the signature a name and some text." };
+  const typed = String(fd.get("html") ?? "");
+  if (typed.length > 1_500_000) return { error: "That signature is too large, usually because of a big picture. Use a smaller picture: a logo only needs to be a few hundred pixels wide." };
+  const html = cleanHtml(typed);
+  const body = htmlToText(html).slice(0, 4000) || (/<img\b/i.test(html) ? name : "");
+  if (!name || !html) return { error: "Give the signature a name and some content." };
   const id = str(fd.get("id"));
-  if (id) await db.update(t.mailSignatures).set({ name, body }).where(and(eq(t.mailSignatures.id, id), eq(t.mailSignatures.userId, user.id)));
-  else await db.insert(t.mailSignatures).values({ userId: user.id, name, body });
+  if (id) await db.update(t.mailSignatures).set({ name, body, html }).where(and(eq(t.mailSignatures.id, id), eq(t.mailSignatures.userId, user.id)));
+  else await db.insert(t.mailSignatures).values({ userId: user.id, name, body, html });
   revalidatePath("/inbox/accounts"); revalidatePath("/inbox");
-  return { ok: id ? "Saved." : "Signature saved. Pick it when you write an email." };
+  return { ok: id ? "Saved." : "Signature saved. Pick it when you write an email, or set it as a mailbox's own." };
 }
 
 export async function deleteSignature(fd: FormData) {
   const user = await requireUser("inbox");
-  await db.delete(t.mailSignatures).where(and(eq(t.mailSignatures.id, String(fd.get("id"))), eq(t.mailSignatures.userId, user.id)));
+  const [gone] = await db.delete(t.mailSignatures).where(and(eq(t.mailSignatures.id, String(fd.get("id"))), eq(t.mailSignatures.userId, user.id))).returning({ id: t.mailSignatures.id });
+  if (gone) await db.update(t.mailAccounts).set({ defaultSignatureId: null }).where(eq(t.mailAccounts.defaultSignatureId, gone.id));
   revalidatePath("/inbox/accounts"); revalidatePath("/inbox");
 }
 
-export async function markMessageUnread(fd: FormData) {
+/** One handler for the buttons above an open message. Each returns to the list it came from. */
+export async function messageAction(fd: FormData) {
   const user = await requireUser("inbox");
   const acc = await mailAccountFor(user, String(fd.get("acc")));
-  const folder = String(fd.get("folder") || "INBOX");
-  if (!acc) return;
-  await markUnread(acc, folder, Number(fd.get("uid")));
-  redirect(`/inbox?src=${acc.id}&folder=${encodeURIComponent(folder)}`);
+  const folder = String(fd.get("folder") || "INBOX"), uid = Number(fd.get("uid")), what = String(fd.get("do"));
+  if (!acc || !uid) return;
+  const back = `/inbox?src=${acc.id}&folder=${encodeURIComponent(folder)}`;
+  let note = "";
+  try {
+    if (what === "unread") await markUnread(acc, folder, uid);
+    else if (what === "flag" || what === "unflag") { await setFlagged(acc, folder, uid, what === "flag"); redirect(`${back}&uid=${uid}`); }
+    else if (what === "delete") { note = `&moved=${encodeURIComponent(await trashMessage(acc, folder, uid))}`; }
+    else if (what === "move") {
+      const target = String(fd.get("target") || "");
+      if (target && target !== folder) { await moveMessage(acc, folder, uid, target); note = `&moved=${encodeURIComponent(target)}`; }
+    }
+  } catch (e) {
+    if ((e as { digest?: string }).digest?.startsWith("NEXT_REDIRECT")) throw e;
+    redirect(`${back}&uid=${uid}&error=${encodeURIComponent((e as Error).message.slice(0, 200))}`);
+  }
+  if (what === "delete" || what === "move") await logActivity({ userId: user.id, action: "update", entity: "email", summary: acc.scope === "PERSONAL" ? `${user.name} moved a message in a personal mailbox` : `${user.name} moved a message in ${acc.email} from ${folder}${what === "delete" ? " to deleted items" : ` to ${String(fd.get("target"))}`}` });
+  redirect(back + note);
 }
 
 /** Owner only. The public address the opened marker is loaded from. Empty switches the feature off for everyone. */

@@ -32,7 +32,7 @@ export default async function MailAccounts({ searchParams }: { searchParams: Pro
   const g = await googleFor(user.id);
   const gOk = await googleConfigured();
   const gReady = gOk && googleRedirectUsable();
-  const saved = await db.select({ id: t.mailSignatures.id, name: t.mailSignatures.name, body: t.mailSignatures.body }).from(t.mailSignatures).where(eq(t.mailSignatures.userId, user.id)).orderBy(t.mailSignatures.name);
+  const saved = await db.select({ id: t.mailSignatures.id, name: t.mailSignatures.name, body: t.mailSignatures.body, html: t.mailSignatures.html }).from(t.mailSignatures).where(eq(t.mailSignatures.userId, user.id)).orderBy(t.mailSignatures.name);
   const trackBase = (await getSettings()).mail?.trackBase ?? "";
   return (
     <>
@@ -57,8 +57,8 @@ export default async function MailAccounts({ searchParams }: { searchParams: Pro
                     {manage(a) ? " · click to edit" : ""}</div></div>
                 {manage(a) && <form action={removeMailAccount}><input type="hidden" name="id" value={a.id} /><button className="icon-btn" title="Remove this mailbox"><Trash2 /></button></form>}
               </summary>
-              {manage(a) && <div style={{ marginTop: 12 }}><MailboxSettings saved={saved} colleagues={colleaguesFor(a.userId)} canChangeScope={a.userId === user.id}
-                m={{ id: a.id, email: a.email, label: a.label, signature: a.signature, watch: a.watch, lastCheckedAt: a.lastCheckedAt?.toISOString() ?? null, lastError: a.lastError, scope: a.scope, sharedWith: a.sharedWith }} /></div>}
+              {manage(a) && <div style={{ marginTop: 12 }}><MailboxSettings saved={saved.map((g) => ({ id: g.id, name: g.name }))} colleagues={colleaguesFor(a.userId)} canChangeScope={a.userId === user.id}
+                m={{ id: a.id, email: a.email, label: a.label, signature: a.signature, defaultSignatureId: a.defaultSignatureId, watch: a.watch, lastCheckedAt: a.lastCheckedAt?.toISOString() ?? null, lastError: a.lastError, scope: a.scope, sharedWith: a.sharedWith }} /></div>}
             </details>
           ))}
           {g && (
