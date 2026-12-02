@@ -227,6 +227,8 @@ export const mailAccounts = pgTable("mail_accounts", {
   // PERSONAL: only the person who connected it, never shared. BUSINESS: that person, the owner, and the colleagues listed in sharedWith
   scope: scopeEnum("scope").default("PERSONAL").notNull(),
   sharedWith: text("shared_with").array().default([]).notNull(),
+  // "password" or "google". A Google mailbox signs in with a short lived token, and password_enc then holds the long lived one it is renewed from
+  auth: text("auth").default("password").notNull(),
   // added to the end of every email sent from this mailbox
   signature: text("signature"),
   // the inbox agent reads new mail from watched mailboxes
@@ -239,6 +241,38 @@ export const mailAccounts = pgTable("mail_accounts", {
   updatedAt: updated(),
 });
 export type MailAccount = typeof mailAccounts.$inferSelect;
+
+/** Signatures a person has saved to reuse. Picked when writing, or copied in as a mailbox's standing signature. */
+export const mailSignatures = pgTable("mail_signatures", {
+  id: id(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  body: text("body").notNull(),
+  createdAt: created(),
+});
+export type MailSignature = typeof mailSignatures.$inferSelect;
+
+/**
+ * One row per sent email whose sender asked to be told when it is opened. Only a count and times are kept:
+ * never the reader's address on the network, device or location.
+ */
+export const mailTracking = pgTable(
+  "mail_tracking",
+  {
+    id: id(),
+    token: text("token").notNull().unique(),
+    accountId: text("account_id").notNull().references(() => mailAccounts.id, { onDelete: "cascade" }),
+    userId: text("user_id").references(() => users.id, { onDelete: "set null" }),
+    messageId: text("message_id"),
+    toAddr: text("to_addr").notNull(),
+    subject: text("subject").notNull(),
+    sentAt: timestamp("sent_at", { withTimezone: true }).defaultNow().notNull(),
+    opens: integer("opens").default(0).notNull(),
+    firstOpenAt: timestamp("first_open_at", { withTimezone: true }),
+    lastOpenAt: timestamp("last_open_at", { withTimezone: true }),
+  },
+  (t) => [index("mail_tracking_msg_idx").on(t.accountId, t.messageId)],
+);
 
 /** Everything the inbox agent picks up: emails from watched mailboxes, website leads, and drafts it raises itself (invoice emails, reminders). Nothing is sent without approval. */
 export const queueItems = pgTable(

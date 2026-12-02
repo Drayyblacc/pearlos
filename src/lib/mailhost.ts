@@ -57,3 +57,11 @@ export function whatWasTried(username: string, host: string, port: number, passw
   const odd = /[^\x20-\x7e]/.test(password) ? " It contains a character outside the standard keyboard set, which some mail servers do not accept." : "";
   return ` What was sent: username "${username}", server ${host} port ${port}, a password of ${password.length} characters. If that count is not the length of your password, something added to it or cut it on the way in.${odd}`;
 }
+
+/** Google only sends people back to an https address, or to this same computer. A bare number address such as 100.x.x.x is refused. */
+export function googleWillReturnTo(appUrl: string | undefined) {
+  try {
+    const u = new URL(appUrl ?? "");
+    return u.hostname === "localhost" || u.hostname === "127.0.0.1" || (u.protocol === "https:" && !/^[\d.]+$|:/.test(u.hostname));
+  } catch { return false; }
+}

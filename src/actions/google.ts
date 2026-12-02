@@ -14,22 +14,6 @@ export async function disconnectGoogle() {
   revalidatePath("/inbox");
 }
 
-export async function sendEmail(fd: FormData) {
-  const user = await requireUser("inbox");
-  const g = await googleFor(user.id);
-  if (!g) throw new Error("Google not connected");
-  // line breaks in the address or subject would let extra headers (such as Bcc) be smuggled in
-  const oneLine = (v: string | null) => (v ?? "").replace(/[\r\n]+/g, " ").trim();
-  const to = oneLine(str(fd.get("to"))), subject = oneLine(str(fd.get("subject"))), body = str(fd.get("body")) ?? "";
-  if (!to) throw new Error("Add a recipient.");
-  const threadId = str(fd.get("threadId"));
-  const encSubject = /^[\x20-\x7e]*$/.test(subject) ? subject : `=?UTF-8?B?${Buffer.from(subject).toString("base64")}?=`;
-  const raw = Buffer.from(`To: ${to}\r\nSubject: ${encSubject}\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${body}`).toString("base64url");
-  await g.gmail.users.messages.send({ userId: "me", requestBody: { raw, ...(threadId ? { threadId } : {}) } });
-  await logActivity({ userId: user.id, action: "create", entity: "email", summary: `${user.name} sent an email to ${to}: "${subject}"`, meta: { to, subject, body } });
-  revalidatePath("/inbox");
-}
-
 export async function createEvent(fd: FormData) {
   const user = await requireUser("calendar");
   const g = await googleFor(user.id);

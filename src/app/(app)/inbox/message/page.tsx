@@ -1,9 +1,13 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { ArrowLeft, Paperclip, Image as ImageIcon } from "lucide-react";
+import { eq } from "drizzle-orm";
+import { ArrowLeft, Paperclip, Image as ImageIcon, MailWarning, Eye, EyeOff, Lock, Briefcase } from "lucide-react";
+import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { mailAccountFor, readMessage } from "@/lib/mail";
 import { ComposeForm } from "@/components/MailForms";
+import { opensFor, trackBase } from "@/lib/mailtrack";
+import { markMessageUnread } from "@/actions/mail";
 import { dateTime } from "@/lib/format";
 
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
@@ -25,12 +29,26 @@ export default async function Message({ searchParams }: { searchParams: Promise<
   const quoted = `\n\n\nOn ${dateTime(m.date)}, ${m.from} wrote:\n` + m.text.split("\n").slice(0, 60).map((l) => `> ${l}`).join("\n");
   const refs = [...(Array.isArray(m.references) ? m.references : m.references ? [m.references] : []), m.messageId].filter(Boolean).join(" ");
   const base = `/inbox/message?acc=${acc.id}&folder=${encodeURIComponent(folder)}&uid=${m.uid}`;
+  const [signatures, canTrack, opened] = await Promise.all([
+    db.select({ id: t.mailSignatures.id, name: t.mailSignatures.name }).from(t.mailSignatures).where(eq(t.mailSignatures.userId, user.id)).orderBy(t.mailSignatures.name),
+    trackBase().then(Boolean),
+    opensFor(acc.id, [m.messageId]),
+  ]);
+  const o = m.messageId ? opened.get(m.messageId) : undefined;
 
   return (
     <>
       <div className="row between" style={{ marginBottom: 16 }}>
         <Link href={`/inbox?src=${acc.id}&folder=${encodeURIComponent(folder)}`} className="btn ghost"><ArrowLeft /> Back</Link>
-        {m.html && !images && <Link href={`${base}&images=1`} className="btn sm"><ImageIcon /> Show images</Link>}
+        <div className="row wrap">
+          <span className={`pill ${acc.scope === "BUSINESS" ? "violet" : "cyan"}`} title="The mailbox this message is in">{acc.scope === "BUSINESS" ? <Briefcase size={11} /> : <Lock size={11} />} {acc.email}</span>
+          {o && (o.opens > 0
+            ? <span className="pill green"><Eye size={11} /> opened {dateTime(o.firstOpenAt)}{o.opens > 1 ? `, ${o.opens} times, last ${dateTime(o.lastOpenAt)}` : ""}</span>
+            : <span className="pill"><EyeOff size={11} /> not opened yet</span>)}
+          {m.html && !images && <Link href={`${base}&images=1`} className="btn sm"><ImageIcon /> Show images</Link>}
+          <form action={markMessageUnread}><input type="hidden" name="acc" value={acc.id} /><input type="hidden" name="folder" value={folder} /><input type="hidden" name="uid" value={m.uid} />
+            <button className="btn sm" title="Puts the unread mark back and returns to the list"><MailWarning /> Mark as unread</button></form>
+        </div>
       </div>
       <div className="grid g3">
         <div className="card span2" style={{ minWidth: 0 }}>
@@ -56,7 +74,8 @@ export default async function Message({ searchParams }: { searchParams: Promise<
         <div className="card">
           <div className="card-head"><span className="h2">Reply</span></div>
           <ComposeForm accountId={acc.id} from={acc.email} to={m.fromAddress} subject={m.subject.startsWith("Re:") ? m.subject : `Re: ${m.subject}`}
-            body={quoted} inReplyTo={m.messageId ?? undefined} references={refs || undefined} compact />
+            body={quoted} inReplyTo={m.messageId ?? undefined} references={refs || undefined} compact
+            signatures={signatures} hasDefaultSignature={!!acc.signature?.trim()} canTrack={canTrack} />
         </div>
       </div>
     </>

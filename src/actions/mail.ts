@@ -2,12 +2,13 @@
 import { revalidatePath } from "next/cache";
 import { mailHostOf, secondAttempt, SignInRefused, whatWasTried } from "@/lib/mailhost";
 import { redirect } from "next/navigation";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { encrypt } from "@/lib/crypto";
-import { mailAccountFor, sendMail, testMailAccount } from "@/lib/mail";
+import { mailAccountFor, markUnread, sendMail, testMailAccount } from "@/lib/mail";
+import { getSettings, saveSettings } from "@/lib/settings";
 import { str } from "@/lib/format";
 import { assertPublicHost } from "@/lib/netguard";
 
@@ -98,11 +99,19 @@ export async function sendFromMailbox(_: MailState, fd: FormData): Promise<MailS
   const files = fd.getAll("files").filter((f): f is File => f instanceof File && f.size > 0);
   if (files.reduce((a, f) => a + f.size, 0) > 20 * 1024 * 1024) return { error: "Attachments are limited to 20 MB in total. Please attach the files again.", values };
   const attachments = await Promise.all(files.map(async (f) => ({ filename: f.name, content: Buffer.from(await f.arrayBuffer()) })));
+  // which signature: the mailbox's own, none, or one of this person's saved ones
+  const pick = str(fd.get("signature")) ?? "default";
+  let signature: string | null | undefined;
+  if (pick === "none") signature = null;
+  else if (pick !== "default") {
+    const [saved] = await db.select().from(t.mailSignatures).where(and(eq(t.mailSignatures.id, pick), eq(t.mailSignatures.userId, user.id)));
+    if (saved) signature = saved.body;
+  }
   try {
     await sendMail(acc, {
       to, cc: str(fd.get("cc")) ?? undefined, subject, text, attachments,
       inReplyTo: str(fd.get("inReplyTo")) ?? undefined, references: str(fd.get("references")) ?? undefined,
-    });
+    }, { signature, trackFor: fd.get("track") === "on" ? user.id : undefined });
   } catch (e) {
     return { error: `Send failed: ${(e as Error).message}. Please attach any files again.`, values };
   }
@@ -140,4 +149,60 @@ export async function updateMailbox(_: MailState, fd: FormData): Promise<MailSta
     summary: `${user.name} updated ${scope === "PERSONAL" && acc.scope === "PERSONAL" ? "a personal mailbox" : `mailbox ${acc.email}`}${what ? `: ${what}` : ""}` });
   revalidatePath("/inbox/accounts");
   return { ok: "Saved." } as MailState;
+}
+
+export async function saveSignature(_: MailState, fd: FormData): Promise<MailState> {
+  const user = await requireUser("inbox");
+  const name = (str(fd.get("name")) ?? "").slice(0, 60);
+  const body = String(fd.get("body") ?? "").replace(/\r\n/g, "\n").trim().slice(0, 4000);
+  if (!name || !body) return { error: "Give the signature a name and some text." };
+  const id = str(fd.get("id"));
+  if (id) await db.update(t.mailSignatures).set({ name, body }).where(and(eq(t.mailSignatures.id, id), eq(t.mailSignatures.userId, user.id)));
+  else await db.insert(t.mailSignatures).values({ userId: user.id, name, body });
+  revalidatePath("/inbox/accounts"); revalidatePath("/inbox");
+  return { ok: id ? "Saved." : "Signature saved. Pick it when you write an email." };
+}
+
+export async function deleteSignature(fd: FormData) {
+  const user = await requireUser("inbox");
+  await db.delete(t.mailSignatures).where(and(eq(t.mailSignatures.id, String(fd.get("id"))), eq(t.mailSignatures.userId, user.id)));
+  revalidatePath("/inbox/accounts"); revalidatePath("/inbox");
+}
+
+export async function markMessageUnread(fd: FormData) {
+  const user = await requireUser("inbox");
+  const acc = await mailAccountFor(user, String(fd.get("acc")));
+  const folder = String(fd.get("folder") || "INBOX");
+  if (!acc) return;
+  await markUnread(acc, folder, Number(fd.get("uid")));
+  redirect(`/inbox?src=${acc.id}&folder=${encodeURIComponent(folder)}`);
+}
+
+/** Owner only. The public address the opened marker is loaded from. Empty switches the feature off for everyone. */
+export async function saveTrackBase(_: MailState, fd: FormData): Promise<MailState> {
+  const user = await requireUser("inbox");
+  if (user.role !== "OWNER") return { error: "Only the owner can change this." };
+  const typed = (str(fd.get("trackBase")) ?? "").replace(/\/+$/, "");
+  const s = await getSettings();
+  if (!typed) {
+    await saveSettings({ ...s, mail: { trackBase: "" } });
+    await logActivity({ userId: user.id, action: "update", entity: "settings", summary: `${user.name} switched off opened tracking for email` });
+    revalidatePath("/inbox/accounts");
+    return { ok: "Switched off. Emails go out without the marker." };
+  }
+  let u: URL;
+  try { u = new URL(typed); } catch { return { error: "That is not a web address. It should look like https://yourserver.example.ts.net:8443" }; }
+  if (u.protocol !== "https:" || u.pathname !== "/" || u.search) return { error: "Use the https address only, with nothing after it." };
+  if (u.username || u.password) return { error: "Use the plain https address." };
+  // the address must at least answer with this server's marker image. Whether it can be reached from outside the house is checked by the person, from a phone
+  let fault = "";
+  try {
+    const r = await fetch(`${u.origin}/o/check.gif`, { signal: AbortSignal.timeout(10000), cache: "no-store", redirect: "manual" });
+    if (!(r.ok && (r.headers.get("content-type") ?? "").startsWith("image/gif"))) fault = `it answered ${r.status} instead of the marker image`;
+  } catch (e) { fault = (e as Error).message; }
+  if (fault) return { error: `Not saved. That address does not lead to this server's marker: ${fault}.` };
+  await saveSettings({ ...s, mail: { trackBase: u.origin } });
+  await logActivity({ userId: user.id, action: "update", entity: "settings", summary: `${user.name} set the public address for opened tracking to ${u.origin}` });
+  revalidatePath("/inbox/accounts");
+  return { ok: `Saved. The address answers with the marker. One check is left for you: on a phone with Wi-Fi off, open ${u.origin}/o/check.gif. A blank page means it works from outside. An error means it is not public yet.` };
 }

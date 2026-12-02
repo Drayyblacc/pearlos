@@ -1,7 +1,7 @@
 "use client";
 import { useActionState, useState } from "react";
-import { Send, Paperclip, PlugZap, Lock, Briefcase } from "lucide-react";
-import { addMailAccount, sendFromMailbox, updateMailbox, type MailState } from "@/actions/mail";
+import { Send, Paperclip, PlugZap, Lock, Briefcase, Eye, Trash2, PenLine } from "lucide-react";
+import { addMailAccount, deleteSignature, saveSignature, saveTrackBase, sendFromMailbox, updateMailbox, type MailState } from "@/actions/mail";
 
 const PRESETS: Record<string, { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }> = {
   "20i": { imapHost: "imap.stackmail.com", imapPort: 993, smtpHost: "smtp.stackmail.com", smtpPort: 465 },
@@ -80,8 +80,11 @@ export function AddMailboxForm({ colleagues }: { colleagues: Person[] }) {
   );
 }
 
-export function ComposeForm({ accountId, from, to = "", subject = "", body = "", inReplyTo, references, compact }: {
+type SavedSignature = { id: string; name: string };
+
+export function ComposeForm({ accountId, from, to = "", subject = "", body = "", inReplyTo, references, compact, signatures = [], hasDefaultSignature = false, canTrack = false }: {
   accountId: string; from: string; to?: string; subject?: string; body?: string; inReplyTo?: string; references?: string; compact?: boolean;
+  signatures?: SavedSignature[]; hasDefaultSignature?: boolean; canTrack?: boolean;
 }) {
   const [state, action, pending] = useActionState<MailState, FormData>(sendFromMailbox, undefined);
   const v = state?.values;
@@ -96,28 +99,91 @@ export function ComposeForm({ accountId, from, to = "", subject = "", body = "",
       {!compact && <input className="input" name="cc" placeholder="Cc" defaultValue={v?.cc} key={"c" + (v?.cc ?? "")} />}
       <input className="input" name="subject" placeholder="Subject" defaultValue={subject} key={"s" + subject} />
       <textarea className="textarea" name="body" placeholder="Message" defaultValue={body} key={"b" + body.length + (v ? "v" : "")} style={{ minHeight: compact ? 140 : 200 }} />
+      <div className="field"><label><PenLine size={12} /> Signature</label>
+        <select className="select" name="signature" defaultValue={hasDefaultSignature || !signatures.length ? "default" : signatures[0].id}>
+          {hasDefaultSignature && <option value="default">This mailbox&apos;s own signature</option>}
+          {signatures.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+          <option value="none">No signature</option>
+        </select>
+        {!hasDefaultSignature && !signatures.length && <span className="faint" style={{ fontSize: 12 }}>None saved yet. Save one under Add or manage and it appears here.</span>}
+      </div>
       <label className="check"><Paperclip size={14} /> <input type="file" name="files" multiple /></label>
+      {canTrack && <label className="check" title="Adds an invisible image to this email. You are told when the reader's mail program loads it."><input type="checkbox" name="track" /> <Eye size={14} /> Tell me when it is opened</label>}
       <button className="btn primary" disabled={pending}><Send /> {pending ? "Sending..." : `Send from ${from}`}</button>
     </form>
   );
 }
 
-export function MailboxSettings({ m, colleagues, canChangeScope }: {
+export function MailboxSettings({ m, colleagues, canChangeScope, saved = [] }: {
   m: { id: string; email: string; label: string; signature: string | null; watch: boolean; lastCheckedAt: string | null; lastError: string | null; scope: "PERSONAL" | "BUSINESS"; sharedWith: string[] };
-  colleagues: Person[]; canChangeScope: boolean;
+  colleagues: Person[]; canChangeScope: boolean; saved?: { id: string; name: string; body: string }[];
 }) {
   const [state, action, pending] = useActionState<MailState, FormData>(updateMailbox, undefined);
+  const [sig, setSig] = useState(m.signature ?? "");
   return (
     <form action={action} className="stack" style={{ gap: 10 }}>
       <input type="hidden" name="id" value={m.id} />
       <AccessPicker scope={m.scope} shared={m.sharedWith} colleagues={colleagues} canChangeScope={canChangeScope} />
       <div className="field"><label>Name shown on sent mail</label><input className="input" name="label" defaultValue={m.label} /></div>
       <div className="field"><label>Email signature (added to every email sent from {m.email})</label>
-        <textarea className="textarea" name="signature" defaultValue={m.signature ?? ""} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} /></div>
+        <textarea className="textarea" name="signature" value={sig} onChange={(e) => setSig(e.target.value)} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} />
+        {saved.length > 0 && (
+          <div className="row wrap" style={{ marginTop: 6 }}>
+            <span className="faint" style={{ fontSize: 12 }}>Use a saved one:</span>
+            {saved.map((g) => <button key={g.id} type="button" className="btn sm" onClick={() => setSig(g.body)}>{g.name}</button>)}
+          </div>
+        )}</div>
       <label className="check"><input type="checkbox" name="watch" defaultChecked={m.watch} /> Inbox agent watches this mailbox and drafts replies for approval</label>
       {m.watch && <span className="faint" style={{ fontSize: 12 }}>{m.lastError ? <span style={{ color: "var(--red)" }}>Last check failed: {m.lastError}</span> : m.lastCheckedAt ? `Last checked ${new Date(m.lastCheckedAt).toLocaleString("en-GB")}` : "Waiting for the first check"}</span>}
       <div className="row"><button className="btn sm primary" disabled={pending}>{pending ? "Saving..." : "Save mailbox"}</button>
         {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}{state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}</div>
+    </form>
+  );
+}
+
+/** Signatures a person keeps to reuse: pick one when writing, or copy one in as a mailbox's standing signature. */
+export function SignatureManager({ saved }: { saved: { id: string; name: string; body: string }[] }) {
+  return (
+    <div className="stack">
+      {saved.length === 0 && <div className="faint" style={{ fontSize: 13 }}>None saved yet. Add one below, then pick it whenever you write an email.</div>}
+      {saved.map((g) => <SignatureRow key={g.id} g={g} />)}
+      <SignatureRow />
+    </div>
+  );
+}
+
+function SignatureRow({ g }: { g?: { id: string; name: string; body: string } }) {
+  const [state, action, pending] = useActionState<MailState, FormData>(saveSignature, undefined);
+  const form = (
+    <form action={action} className="stack" style={{ gap: 8 }} key={g ? g.id : state?.ok ? "added" + Date.now() : "new"}>
+      {g && <input type="hidden" name="id" value={g.id} />}
+      <div className="field"><label>Name, for you to recognise it</label><input className="input" name="name" defaultValue={g?.name} placeholder="Confluxus formal" maxLength={60} required /></div>
+      <div className="field"><label>Signature</label><textarea className="textarea" name="body" defaultValue={g?.body} placeholder={"Kind regards,\nYour name\nCompany, phone, website"} style={{ minHeight: 110, fontFamily: "inherit" }} required /></div>
+      <div className="row"><button className="btn sm primary" disabled={pending}>{pending ? "Saving..." : g ? "Save changes" : "Save signature"}</button>
+        {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}{state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}</div>
+    </form>
+  );
+  if (!g) return <div style={{ paddingTop: 10, borderTop: "1px solid var(--line)" }}><div className="eyebrow" style={{ marginBottom: 8 }}>New signature</div>{form}</div>;
+  return (
+    <details style={{ padding: "8px 0", borderBottom: "1px solid var(--line)" }}>
+      <summary className="row between" style={{ cursor: "pointer", listStyle: "none" }}>
+        <div style={{ minWidth: 0 }}><b>{g.name}</b><div className="faint" style={{ fontSize: 12, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{g.body.split("\n").slice(0, 2).join(" · ")}</div></div>
+        <form action={deleteSignature}><input type="hidden" name="id" value={g.id} /><button className="icon-btn" title="Delete this signature"><Trash2 /></button></form>
+      </summary>
+      <div style={{ marginTop: 10 }}>{form}</div>
+    </details>
+  );
+}
+
+/** Owner only: the public address the opened marker is loaded from. */
+export function TrackingForm({ current }: { current: string }) {
+  const [state, action, pending] = useActionState<MailState, FormData>(saveTrackBase, undefined);
+  return (
+    <form action={action} className="stack" style={{ gap: 8 }}>
+      <div className="field"><label>Public address for the marker (leave empty to switch off)</label>
+        <input className="input" name="trackBase" defaultValue={current} placeholder="https://yourserver.example.ts.net:8443" autoComplete="off" /></div>
+      <div className="row"><button className="btn sm primary" disabled={pending}>{pending ? "Checking..." : "Save"}</button></div>
+      {state?.ok && <div className="flash ok" style={{ margin: 0 }}>{state.ok}</div>}{state?.error && <div className="flash" style={{ margin: 0 }}>{state.error}</div>}
     </form>
   );
 }

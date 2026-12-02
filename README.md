@@ -209,3 +209,26 @@ Set `APP_NAME` and `NEXT_PUBLIC_APP_NAME` in `.env` and rebuild.
 - Email is shown in a locked frame with scripts, forms and remote images off. Attachments are always downloads.
 - In a chat more than one person can read, the assistant cannot use mail, past chat search, or any area one of those people has no access to.
 - Text from web pages, emails and tools is treated as information, not instructions. This lowers the risk of a page or email steering the assistant but cannot remove it, which is why nothing is ever sent without approval.
+
+## Mail: signatures, Gmail by button, and seeing what was opened
+
+**Saved signatures.** Inbox, Add or manage, Saved signatures. Save as many as you like, each with a name. When writing an email pick one from the Signature list, or pick No signature. A mailbox can also keep a standing signature of its own; the buttons under that box copy a saved one in.
+
+**Which mailbox, and what is unread.** The bar above the message list names the mailbox on screen, whether it is personal or business, the folder, and how many messages are unread. Unread messages carry a dot and bold text. Unread only narrows the list. Mark as unread on a message puts the mark back.
+
+**Gmail with Continue with Google.** One time setup by the owner:
+
+1. The server needs an https name. Google will not send people back to a plain number address such as `http://100.x.x.x:4600`.
+2. In Google Cloud create a project, switch on the Gmail API and the Google Calendar API, fill in the consent screen, add the scope `https://mail.google.com/`, and set the app to In production. Left in Testing, Google ends every sign in after seven days.
+3. Create an OAuth client of type Web application. Its redirect address is shown in Settings, Connections, under Gmail and Google Calendar.
+4. Paste the client ID and client secret into Settings, Connections.
+
+After that, Inbox, Add or manage, Continue with Google connects a Gmail address with no password, and the same button can be used again for another address. Until the setup is done Gmail connects with an app password instead.
+
+**Seeing when an email is opened.** Off until the owner sets a public address under Inbox, Add or manage. Only the path `/o/` needs to be public; the rest of the app stays private. With Tailscale:
+
+```
+sudo tailscale funnel --bg --https=8443 --set-path=/o http://127.0.0.1:4600/o
+```
+
+Then enter `https://<server name>.ts.net:8443` as the public address. Tick Tell me when it is opened on an email and the Sent folder shows it as opened once the reader's mail program loads the marker. It is a guide and not proof: some mail programs block images and some load them without the person reading. Only a count and times are stored. UK rules treat the marker like a cookie, so the reader should have agreed to it.

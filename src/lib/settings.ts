@@ -16,6 +16,8 @@ export type AppSettings = {
   backup?: { copyTo: string };
   // an outside watcher that is pinged every five minutes; it raises the alarm when the pings stop
   system?: { heartbeatUrl: string };
+  // the public address the "was it opened" image is loaded from; empty means opens are not recorded
+  mail?: { trackBase: string };
   agent: {
     // instructions the inbox agent follows when it sorts mail and drafts replies
     instructions: string;

@@ -169,7 +169,7 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
     if (which === "twentyi") { const n = await testTwentyi(); return { ok: `Connected to 20i: ${n} hosting packages found.` }; }
     if (which === "google") {
       const ok = (await getSecret("GOOGLE_CLIENT_ID")) && (await getSecret("GOOGLE_CLIENT_SECRET"));
-      return ok ? { ok: "Google details saved. Test them by opening Inbox and clicking Connect Gmail." } : { error: "Add both the client ID and the client secret." };
+      return ok ? { ok: "Google details saved. Test them under Inbox, Add or manage, with Continue with Google." } : { error: "Add both the client ID and the client secret." };
     }
     return { error: "Unknown connection." };
   } catch (e) {

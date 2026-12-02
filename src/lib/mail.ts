@@ -7,6 +7,8 @@ import { db, t } from "@/db";
 import type { MailAccount, User } from "@/db/schema";
 import { decrypt } from "./crypto";
 import { refusedSignIn, SignInRefused } from "./mailhost";
+import { forgetGoogleToken, googleAccessToken } from "./google";
+import { trackedHtml, startTracking } from "./mailtrack";
 
 export const MAIL_PRESETS = {
   "20i": { label: "20i (Stackmail)", imapHost: "imap.stackmail.com", imapPort: 993, smtpHost: "smtp.stackmail.com", smtpPort: 465 },
@@ -52,24 +54,34 @@ export async function queueVisibleTo(user: Who) {
   return or(ne(q.source, "email"), isNull(q.mailAccountId), ids.length ? inArray(q.mailAccountId, ids) : sql`false`)!;
 }
 
-function imap(a: Pick<MailAccount, "imapHost" | "imapPort" | "username" | "passwordEnc">, password?: string) {
-  return new ImapFlow({
-    host: a.imapHost, port: a.imapPort, secure: a.imapPort === 993,
-    auth: { user: a.username, pass: password ?? decrypt(a.passwordEnc) },
-    logger: false, socketTimeout: 30_000,
-  });
+type SignIn = Pick<MailAccount, "imapHost" | "imapPort" | "smtpHost" | "smtpPort" | "username" | "passwordEnc"> & { id?: string; auth?: string };
+
+/** What the mail server is shown: a password, or for a Google mailbox a short lived token. `given` is a password not yet saved. */
+async function secretFor(a: SignIn, given?: string): Promise<{ pass: string } | { accessToken: string }> {
+  if (given !== undefined) return { pass: given };
+  if (a.auth === "google") return { accessToken: await googleAccessToken(a.id ?? a.username, decrypt(a.passwordEnc)) };
+  return { pass: decrypt(a.passwordEnc) };
 }
 
-async function withImap<T>(a: Parameters<typeof imap>[0], fn: (c: ImapFlow) => Promise<T>, password?: string) {
-  const c = imap(a, password);
-  await c.connect();
+async function withImap<T>(a: SignIn, fn: (c: ImapFlow) => Promise<T>, password?: string) {
+  const c = new ImapFlow({
+    host: a.imapHost, port: a.imapPort, secure: a.imapPort === 993,
+    auth: { user: a.username, ...(await secretFor(a, password)) },
+    logger: false, socketTimeout: 30_000,
+  });
+  try { await c.connect(); } catch (e) {
+    // a Google token refused by the mail server is not kept, so the next try starts from a fresh one
+    if (a.auth === "google" && (e as { authenticationFailed?: boolean }).authenticationFailed) forgetGoogleToken(a.id ?? a.username);
+    throw e;
+  }
   try { return await fn(c); } finally { await c.logout().catch(() => {}); }
 }
 
 /** Checks both IMAP and SMTP before an account is saved. Throws a readable error. */
-export async function testMailAccount(a: { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; username: string }, password: string) {
+export async function testMailAccount(a: { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number; username: string; passwordEnc?: string; auth?: string; id?: string }, password?: string) {
+  const who = { passwordEnc: "", ...a };
   try {
-    await withImap({ ...a, passwordEnc: "" }, async (c) => { await c.mailboxOpen("INBOX"); }, password);
+    await withImap(who, async (c) => { await c.mailboxOpen("INBOX"); }, password);
   } catch (e) {
     const err = e as Error & { authenticationFailed?: boolean; responseText?: string; code?: string };
     if (err.authenticationFailed) throw new SignInRefused(refusedSignIn(a.imapHost, err.responseText));
@@ -77,18 +89,19 @@ export async function testMailAccount(a: { imapHost: string; imapPort: number; s
     throw new Error(`Incoming mail (IMAP) failed: ${why}`);
   }
   try {
-    await smtp({ ...a, passwordEnc: "" }, password).verify();
+    await (await smtp(who, password)).verify();
   } catch (e) { throw new Error(`Outgoing mail (SMTP) failed: ${(e as Error).message}`); }
 }
 
-function smtp(a: Pick<MailAccount, "smtpHost" | "smtpPort" | "username" | "passwordEnc">, password?: string) {
+async function smtp(a: SignIn, password?: string) {
+  const secret = await secretFor(a, password);
   return nodemailer.createTransport({
     host: a.smtpHost, port: a.smtpPort, secure: a.smtpPort === 465,
-    auth: { user: a.username, pass: password ?? decrypt(a.passwordEnc) },
+    auth: "pass" in secret ? { user: a.username, pass: secret.pass } : { type: "OAuth2", user: a.username, accessToken: secret.accessToken },
   });
 }
 
-export type MailRow = { uid: number; from: string; subject: string; date: Date | null; seen: boolean; hasAttachments: boolean };
+export type MailRow = { uid: number; from: string; to: string; subject: string; date: Date | null; seen: boolean; hasAttachments: boolean; messageId: string | null };
 
 export async function listFolders(a: MailAccount) {
   return withImap(a, async (c) => (await c.list()).map((f) => ({ path: f.path, name: f.name, special: f.specialUse ?? null })));
@@ -113,11 +126,21 @@ export async function listMessages(a: MailAccount, folder = "INBOX", search?: st
       out.push({
         uid: m.uid, subject: m.envelope?.subject ?? "(no subject)", date: m.envelope?.date ? new Date(m.envelope.date) : null,
         from: f ? (f.name || f.address || "") : "", seen: m.flags?.has("\\Seen") ?? false,
+        to: (m.envelope?.to ?? []).map((x) => x.name || x.address || "").filter(Boolean).join(", "), messageId: m.envelope?.messageId ?? null,
         hasAttachments: JSON.stringify(m.bodyStructure ?? {}).includes('"disposition":"attachment"'),
       });
     }
     return out.reverse();
   });
+}
+
+/** How many messages in a folder have not been opened yet. */
+export async function unreadCount(a: MailAccount, folder = "INBOX") {
+  return withImap(a, async (c) => { const st = await c.status(folder, { unseen: true }); return st ? st.unseen ?? 0 : 0; });
+}
+
+export async function markUnread(a: MailAccount, folder: string, uid: number) {
+  return withImap(a, async (c) => { await c.mailboxOpen(folder); await c.messageFlagsRemove(String(uid), ["\\Seen"], { uid: true }); });
 }
 
 export async function readMessage(a: MailAccount, folder: string, uid: number) {
@@ -149,19 +172,29 @@ export async function getAttachment(a: MailAccount, folder: string, uid: number,
   });
 }
 
-export function withSignature(a: Pick<MailAccount, "signature">, text: string) {
-  const sig = a.signature?.trim();
+export function withSignature(signature: string | null | undefined, text: string) {
+  const sig = signature?.trim();
   if (!sig || text.includes(sig)) return text;
   // keep the signature above any quoted earlier message
   const quoteAt = text.search(/\n\s*On .{4,120} wrote:\n/);
   return quoteAt > -1 ? `${text.slice(0, quoteAt).trimEnd()}\n\n${sig}\n${text.slice(quoteAt)}` : `${text.trimEnd()}\n\n${sig}`;
 }
 
-export async function sendMail(a: MailAccount, msg: { to: string; cc?: string; subject: string; text: string; inReplyTo?: string; references?: string | string[]; attachments?: { filename: string; content: Buffer }[] }, opts: { keepCopy?: boolean } = {}) {
-  const mail = { from: `${a.label} <${a.email}>`, ...msg, text: withSignature(a, msg.text) };
-  const info = await smtp(a).sendMail(mail);
+type Outgoing = { to: string; cc?: string; subject: string; text: string; inReplyTo?: string; references?: string | string[]; attachments?: { filename: string; content: Buffer }[] };
+
+/**
+ * signature: leave out for the mailbox's own, null for none, or the text of a saved one.
+ * trackFor: the person who asked to be told when this email is opened. Ignored until a public address is set.
+ */
+export async function sendMail(a: MailAccount, msg: Outgoing, opts: { keepCopy?: boolean; signature?: string | null; trackFor?: string } = {}) {
+  const mail = { from: `${a.label} <${a.email}>`, ...msg, text: withSignature(opts.signature === undefined ? a.signature : opts.signature, msg.text) };
+  const tracking = opts.trackFor ? await startTracking(a.id, opts.trackFor, msg.to, msg.subject) : null;
+  const info = await (await smtp(a)).sendMail(tracking ? { ...mail, html: trackedHtml(mail.text, tracking.pixel) } : mail);
+  if (tracking) await tracking.sent(info.messageId);
   if (opts.keepCopy === false) return info.messageId; // automatic alerts would only clutter the Sent folder
-  // keep a copy in the Sent folder so it also shows in webmail
+  // Gmail files everything it sends in Sent by itself, so a second copy would show twice
+  if (/(^|\.)gmail\.com$|(^|\.)googlemail\.com$/i.test(a.smtpHost) || a.auth === "google") return info.messageId;
+  // keep a copy in the Sent folder so it also shows in webmail. The copy never carries the opened marker, so reading your own sent mail is not counted as the other person opening it
   try {
     const raw = await new Promise<Buffer>((res, rej) =>
       nodemailer.createTransport({ streamTransport: true, buffer: true }).sendMail({ ...mail, messageId: info.messageId }, (e, i) => (e ? rej(e) : res(i.message as Buffer))));

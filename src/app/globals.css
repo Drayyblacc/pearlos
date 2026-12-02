@@ -323,3 +323,12 @@ html:has(.chat-layout), body:has(.chat-layout) { height: 100%; overflow: hidden;
 .orb-err { margin-top: 8px; font-size: 11.5px; line-height: 1.45; color: var(--amber); text-align: left; }
 .linkish { background: none; border: 0; padding: 0; color: var(--muted); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
 .linkish:hover, .orb-card a.muted:hover { color: var(--text); }
+
+/* mail: which mailbox is on screen, and what has not been opened yet */
+.mailbox-bar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 12px 16px; margin-bottom: 10px; border-radius: 14px; border: 1px solid var(--line-2); border-left: 4px solid var(--cyan); background: rgba(72,214,232,.06); }
+.mailbox-bar.business { border-left-color: #8b7bff; background: rgba(139,123,255,.07); }
+.chat-link.mailbox.active { box-shadow: inset 3px 0 0 var(--cyan); background: rgba(72,214,232,.1); font-weight: 600; }
+.chat-link.mailbox.business.active { box-shadow: inset 3px 0 0 #8b7bff; background: rgba(139,123,255,.12); }
+.unread-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--cyan); }
+.mail-row.unread td { background: rgba(72,214,232,.05); font-weight: 650; color: var(--text); }
+.mail-row:not(.unread) td a { color: var(--muted); }

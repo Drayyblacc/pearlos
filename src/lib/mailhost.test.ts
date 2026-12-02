@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyMx, refusedSignIn, secondAttempt, whatWasTried } from "./mailhost";
+import { classifyMx, googleWillReturnTo, refusedSignIn, secondAttempt, whatWasTried } from "./mailhost";
 
 describe("which company handles an address's mail", () => {
   it("recognises Google, for Gmail and for a company's own domain on Google Workspace", () => {
@@ -49,5 +49,18 @@ describe("the account of what was sent", () => {
   it("gives the username, server and password length but never the password", () => {
     const text = whatWasTried("a@b.co.uk", "imap.stackmail.com", 993, "hunter2!");
     expect(text).toMatch(/a@b\.co\.uk/); expect(text).toMatch(/8 characters/); expect(text).not.toMatch(/hunter2/);
+  });
+});
+
+describe("whether Google will send people back to this server", () => {
+  it("accepts an https name and this same computer", () => {
+    expect(googleWillReturnTo("https://dereckserver.tail1234.ts.net")).toBe(true);
+    expect(googleWillReturnTo("http://localhost:4600")).toBe(true);
+  });
+  it("refuses a plain number address, with or without https, and a plain http name", () => {
+    expect(googleWillReturnTo("http://100.106.194.51:4600")).toBe(false);
+    expect(googleWillReturnTo("https://100.106.194.51")).toBe(false);
+    expect(googleWillReturnTo("http://server.example.com")).toBe(false);
+    expect(googleWillReturnTo(undefined)).toBe(false);
   });
 });
