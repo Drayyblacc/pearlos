@@ -5,6 +5,7 @@ import { addMailAccount, sendFromMailbox, updateMailbox, type MailState } from "
 
 const PRESETS: Record<string, { imapHost: string; imapPort: number; smtpHost: string; smtpPort: number }> = {
   "20i": { imapHost: "imap.stackmail.com", imapPort: 993, smtpHost: "smtp.stackmail.com", smtpPort: 465 },
+  gmail: { imapHost: "imap.gmail.com", imapPort: 993, smtpHost: "smtp.gmail.com", smtpPort: 465 },
   cpanel: { imapHost: "mail.{domain}", imapPort: 993, smtpHost: "mail.{domain}", smtpPort: 465 },
   zoho: { imapHost: "imap.zoho.eu", imapPort: 993, smtpHost: "smtp.zoho.eu", smtpPort: 465 },
   custom: { imapHost: "", imapPort: 993, smtpHost: "", smtpPort: 465 },
@@ -51,11 +52,11 @@ export function AddMailboxForm({ colleagues }: { colleagues: Person[] }) {
       <div className="form-grid">
         <div className="field"><label>Provider</label>
           <select className="select" name="preset" value={preset} onChange={(e) => { setPreset(e.target.value); setP(PRESETS[e.target.value]); }}>
-            <option value="20i">20i (Stackmail)</option><option value="cpanel">cPanel hosting</option><option value="zoho">Zoho Mail (EU)</option><option value="custom">Other</option>
+            <option value="20i">20i (Stackmail)</option><option value="gmail">Gmail or Google Workspace</option><option value="cpanel">cPanel hosting</option><option value="zoho">Zoho Mail (EU)</option><option value="custom">Other</option>
           </select></div>
         <div className="field"><label>Display name on sent mail</label><input className="input" name="label" placeholder="Your name, company" defaultValue={v.label} key={"l" + (v.label ?? "")} /></div>
         <div className="field"><label>Email address</label><input className="input" name="email" type="email" required defaultValue={v.email} key={"e" + (v.email ?? "")} /></div>
-        <div className="field"><label>Mailbox password</label><input className="input" name="password" type="password" required autoComplete="new-password" /></div>
+        <div className="field"><label>{preset === "gmail" ? "App password (16 letters)" : "Mailbox password"}</label><input className="input" name="password" type="password" required autoComplete="new-password" /></div>
         <div className="field"><label>Incoming server (IMAP)</label><input className="input" name="imapHost" value={p.imapHost} onChange={(e) => setP({ ...p, imapHost: e.target.value })} /></div>
         <div className="field"><label>IMAP port</label><input className="input" name="imapPort" type="number" value={p.imapPort} onChange={(e) => setP({ ...p, imapPort: Number(e.target.value) })} /></div>
         <div className="field"><label>Outgoing server (SMTP)</label><input className="input" name="smtpHost" value={p.smtpHost} onChange={(e) => setP({ ...p, smtpHost: e.target.value })} /></div>
@@ -63,6 +64,16 @@ export function AddMailboxForm({ colleagues }: { colleagues: Person[] }) {
         <div className="field full"><label>Username (leave empty to use the email address)</label><input className="input" name="username" defaultValue={v.username} key={"u" + (v.username ?? "")} /></div>
         <AccessPicker scope="PERSONAL" shared={[]} colleagues={colleagues} />
       </div>
+      {preset === "gmail" && (
+        <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+          Gmail does not accept your normal Google password here. In your Google account turn on 2 Step Verification, then open myaccount.google.com/apppasswords, create one called Pearl OS, and paste the 16 letters it gives you above. You can remove that app password in your Google account at any time, which cuts Pearl OS off without changing your real password.
+        </p>
+      )}
+      {preset === "20i" && (
+        <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+          Use the mailbox&apos;s own password, the one that opens it at webmail.stackmail.com. It is not your 20i account password.
+        </p>
+      )}
       <p className="faint" style={{ margin: 0 }}>{"{domain}"} is replaced with your email domain. The connection is tested before saving, and the password is stored encrypted on your server.</p>
       <div><button className="btn primary" disabled={pending}><PlugZap /> {pending ? "Testing connection..." : "Test and connect"}</button></div>
     </form>

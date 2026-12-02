@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { mailHostOf } from "@/lib/mailhost";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
@@ -26,7 +27,7 @@ async function pickedColleagues(fd: FormData, ownerOfBox: string) {
 export async function addMailAccount(_: MailState, fd: FormData): Promise<MailState> {
   const user = await requireUser("inbox");
   const email = (str(fd.get("email")) ?? "").toLowerCase();
-  const password = String(fd.get("password") ?? "");
+  const typed = String(fd.get("password") ?? "");
   const domain = email.split("@")[1] ?? "";
   const fill = (v: string | null) => (v ?? "").replace("{domain}", domain);
   const acc = {
@@ -39,6 +40,9 @@ export async function addMailAccount(_: MailState, fd: FormData): Promise<MailSt
     smtpPort: Number(fd.get("smtpPort")) || 465,
   };
   const values = { label: str(fd.get("label")) ?? "", email, username: str(fd.get("username")) ?? "", preset: str(fd.get("preset")) ?? "custom" };
+  const onGmail = /(^|\.)gmail\.com$|(^|\.)googlemail\.com$/i.test(acc.imapHost);
+  // Google shows its app passwords in four groups with spaces between; the spaces are not part of it
+  const password = onGmail ? typed.replace(/\s+/g, "") : typed;
   if (!email.includes("@") || !password || !acc.imapHost || !acc.smtpHost) return { error: "Email, password and both servers are required.", values };
   if (process.env.PEARL_ALLOW_PRIVATE_FETCH !== "1" && (![143, 993].includes(acc.imapPort) || ![25, 465, 587, 2525].includes(acc.smtpPort))) return { error: "Use a standard mail port: 993 or 143 for incoming, 465 or 587 for outgoing.", values };
   try {
@@ -46,7 +50,15 @@ export async function addMailAccount(_: MailState, fd: FormData): Promise<MailSt
     await assertPublicHost(acc.imapHost); await assertPublicHost(acc.smtpHost);
     await testMailAccount(acc, password);
   } catch (e) {
-    return { error: (e as Error).message, values };
+    // a refusal is often the right password at the wrong company, so look up where this address's mail really goes
+    const livesAt = await mailHostOf(domain);
+    const onMicrosoft = /outlook\.|office365\.|hotmail\./i.test(acc.imapHost);
+    const extra =
+      livesAt === "google" && !onGmail ? " Found the likely cause: mail for this address is handled by Google, not by the provider you picked. Choose Gmail or Google Workspace and use an app password."
+      : livesAt === "microsoft" && !onMicrosoft ? " Note: mail for this address is delivered to Microsoft (Outlook or Microsoft 365). Unless you also keep a separate mailbox for it at the provider you picked, the password you know belongs to the Microsoft mailbox, and Microsoft mailboxes cannot be connected here yet."
+      : livesAt === "20i" && !/stackmail\.com$/i.test(acc.imapHost) ? " Found the likely cause: mail for this address is handled by 20i. Choose 20i (Stackmail) as the provider."
+      : "";
+    return { error: (e as Error).message + extra, values };
   }
   const scope = fd.get("scope") === "BUSINESS" ? "BUSINESS" : "PERSONAL";
   const share = scope === "BUSINESS" ? await pickedColleagues(fd, user.id) : { ids: [], names: [] };
