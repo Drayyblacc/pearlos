@@ -18,8 +18,8 @@ export default async function EditInvoice({ params }: { params: Promise<{ id: st
       <PageHead eyebrow="Edit" title={i.number} />
       <div className="card">
         <InvoiceEditor clients={await clientOptions()} projects={await projectOptions()} currency={s.currency}
-          initial={{ id: i.id, kind: i.kind, clientId: i.clientId, projectId: i.projectId, currency: i.currency, issueDate: dInput(i.issueDate), dueDate: dInput(i.dueDate), depositPercent: i.depositPercent, notes: i.notes,
-            items: inv.items.map((x) => ({ description: x.description, quantity: x.quantity, unitPrice: x.unitPrice })) }} />
+          initial={{ id: i.id, kind: i.kind, clientId: i.clientId, projectId: i.projectId, currency: i.currency, issueDate: dInput(i.issueDate), dueDate: dInput(i.dueDate), depositPercent: i.depositPercent, subject: i.subject, notes: i.notes, terms: i.terms,
+            items: inv.items.map((x) => ({ description: x.description, detail: x.detail ?? "", period: x.period ?? "", quantity: x.quantity, unitPrice: x.unitPrice })) }} />
       </div>
     </>
   );

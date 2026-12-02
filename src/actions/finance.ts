@@ -14,8 +14,9 @@ function readItems(fd: FormData) {
   const desc = fd.getAll("item_desc").map(String);
   const qty = fd.getAll("item_qty").map(Number);
   const price = fd.getAll("item_price").map(Number);
+  const detail = fd.getAll("item_detail").map(String), period = fd.getAll("item_period").map(String);
   return desc
-    .map((d, i) => ({ description: d.trim().slice(0, 500), quantity: Number.isFinite(qty[i]) && qty[i] > 0 ? qty[i] : 1, unitPrice: Number.isFinite(price[i]) ? price[i] : 0 }))
+    .map((d, i) => ({ description: d.trim().slice(0, 500), detail: (detail[i] ?? "").trim().slice(0, 500) || null, period: (period[i] ?? "").trim().slice(0, 80) || null, quantity: Number.isFinite(qty[i]) && qty[i] > 0 ? qty[i] : 1, unitPrice: Number.isFinite(price[i]) ? price[i] : 0 }))
     .filter((x) => x.description);
 }
 
@@ -32,7 +33,9 @@ export async function saveInvoice(fd: FormData) {
     issueDate: toDate(fd.get("issueDate")) ?? new Date(),
     dueDate: toDate(fd.get("dueDate")),
     depositPercent: toNum(fd.get("depositPercent")),
+    subject: str(fd.get("subject")),
     notes: str(fd.get("notes")),
+    terms: str(fd.get("terms")),
   };
   const items = readItems(fd);
   let invId = id;

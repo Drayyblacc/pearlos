@@ -24,6 +24,12 @@ export async function setDefaultProvider(fd: FormData) {
 export async function saveSettingsAction(fd: FormData) {
   const user = await requireUser("settings");
   const s = await getSettings();
+  // the logo printed on invoices: kept inside the settings so it travels with every backup
+  let logo = fd.get("company_logo_remove") === "on" ? "" : s.company.logo;
+  const file = fd.get("company_logo");
+  if (file instanceof File && file.size > 0 && file.size <= 600_000 && /^image\/(png|jpeg|webp)$/.test(file.type)) {
+    logo = `data:${file.type};base64,${Buffer.from(await file.arrayBuffer()).toString("base64")}`;
+  }
   s.company = {
     name: str(fd.get("company_name")) ?? s.company.name,
     email: str(fd.get("company_email")) ?? "",
@@ -31,7 +37,15 @@ export async function saveSettingsAction(fd: FormData) {
     address: str(fd.get("company_address")) ?? "",
     vatNumber: str(fd.get("company_vat")) ?? "",
     bankDetails: str(fd.get("company_bank")) ?? "",
+    number: str(fd.get("company_number")) ?? "",
+    registeredIn: str(fd.get("company_registered_in")) ?? "",
+    website: str(fd.get("company_website")) ?? "",
+    logo,
+    bank: { payee: str(fd.get("bank_payee")) ?? "", name: str(fd.get("bank_name")) ?? "", sortCode: str(fd.get("bank_sort")) ?? "", account: (str(fd.get("bank_account")) ?? "").replace(/\s+/g, "") },
+    accounts: { name: str(fd.get("accounts_name")) ?? "", email: str(fd.get("accounts_email")) ?? "", phone: str(fd.get("accounts_phone")) ?? "", clientArea: str(fd.get("accounts_area")) ?? "" },
+    invoiceTerms: str(fd.get("invoice_terms")) ?? "",
   };
+  s.invoiceStartAt = Math.max(1, Math.floor(toNum(fd.get("invoice_start")) ?? 1));
   s.currency = str(fd.get("currency")) ?? "GBP";
   s.invoicePrefix = str(fd.get("invoice_prefix")) ?? "INV";
   s.monthlyTarget = toNum(fd.get("monthly_target")) ?? s.monthlyTarget;

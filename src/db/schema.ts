@@ -97,7 +97,11 @@ export const invoices = pgTable("invoices", {
   issueDate: timestamp("issue_date", { withTimezone: true }).defaultNow().notNull(),
   dueDate: timestamp("due_date", { withTimezone: true }),
   depositPercent: doublePrecision("deposit_percent"),
+  // one line under the client's address saying what the invoice is for
+  subject: text("subject"),
   notes: text("notes"),
+  // a statement printed in bold under the notes, such as which agreement paying the invoice accepts
+  terms: text("terms"),
   clientId: text("client_id").references(() => clients.id, { onDelete: "set null" }),
   projectId: text("project_id").references(() => projects.id, { onDelete: "set null" }),
   planId: text("plan_id"),
@@ -111,6 +115,9 @@ export const invoiceItems = pgTable("invoice_items", {
   id: id(),
   invoiceId: text("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
   description: text("description").notNull(),
+  // the smaller line under the description, and the dates the line covers
+  detail: text("detail"),
+  period: text("period"),
   quantity: doublePrecision("quantity").default(1).notNull(),
   unitPrice: doublePrecision("unit_price").notNull(),
 });

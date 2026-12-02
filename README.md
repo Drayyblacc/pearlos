@@ -232,3 +232,11 @@ sudo tailscale funnel --bg --https=8443 --set-path=/o http://127.0.0.1:4600/o
 ```
 
 Then enter `https://<server name>.ts.net:8443` as the public address. Tick Tell me when it is opened on an email and the Sent folder shows it as opened once the reader's mail program loads the marker. It is a guide and not proof: some mail programs block images and some load them without the person reading. Only a count and times are stored. UK rules treat the marker like a cookie, so the reader should have agreed to it.
+
+## Invoices: the house standard
+
+Every invoice and quote prints to one fixed A4 design: logo top left, the number top right, who it is to, the dates and payment reference, the lines with an optional period for each, subtotal, VAT and the amount due in the dark box, How to pay and Questions panels, notes, an optional statement in bold, and the legal line at the foot. Only the words and figures change. Open an invoice and press Print or PDF, then Save as PDF in the print window; the file is offered as `Invoice INV-2026-001 - Client name`.
+
+Set it up once under Settings, Invoices: the logo, the company registration number and where it is registered, the website, the bank account name, bank, sort code and account number, who to ask about an invoice, and the statement printed in bold on new invoices. Numbers read `INV-2026-001`; "Next invoice number this year" carries on a sequence that was started elsewhere.
+
+On an invoice, each line has a heading printed in bold, an optional smaller line beneath, and an optional period. "What it is for" prints under the client's address. With no VAT number in Settings the invoice says VAT is not applicable and the foot says the company is not VAT registered. Monthly and yearly plans fill in the period and the standing wording themselves.

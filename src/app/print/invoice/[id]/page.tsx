@@ -1,12 +1,30 @@
+import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
+import "@fontsource/inter/700.css";
 import { requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
 import { loadInvoice } from "@/lib/invoice";
-import { date, money } from "@/lib/format";
+import { money } from "@/lib/format";
+import { legalLine, longDate, sortCode } from "@/lib/invoicefmt";
 import { PrintButton } from "@/components/PrintButton";
+import "./invoice.css";
 
 export const dynamic = "force-dynamic";
 
+// the name a browser offers when the page is saved as a PDF
+export async function generateMetadata({ params }: { params: Promise<{ id: string }> }): Promise<Metadata> {
+  const inv = await loadInvoice((await params).id);
+  if (!inv) return { title: "Invoice" };
+  return { title: `${inv.i.kind === "quote" ? "Quote" : "Invoice"} ${inv.i.number} - ${inv.client?.company || inv.client?.name || ""}`.trim() };
+}
+
+/**
+ * The printed invoice. This is the house standard: the layout, sizes and colours are fixed, and only the
+ * words and figures change from one invoice to the next. It fills one A4 page with the legal line at the foot.
+ */
 export default async function PrintInvoice({ params }: { params: Promise<{ id: string }> }) {
   await requireUser("finance");
   const { id } = await params;
@@ -14,51 +32,96 @@ export default async function PrintInvoice({ params }: { params: Promise<{ id: s
   if (!inv) notFound();
   const s = await getSettings();
   const { i, client } = inv;
-  const cur = i.currency;
+  const co = s.company, cur = i.currency, quote = i.kind === "quote";
+  const org = client?.company || client?.name || "";
+  const person = client?.company ? client.name : "";
+  const deposit = i.depositPercent && !quote ? (inv.total * i.depositPercent) / 100 : 0;
+  // what is being asked for now: the balance once something is paid, the deposit when one is set, otherwise the whole
+  const due = inv.paid > 0 ? inv.balance : deposit || inv.total;
+  const dueLabel = quote ? "Total" : inv.paid > 0 ? "Balance due" : deposit ? `Deposit due (${i.depositPercent}%)` : "Total due";
+  const hasPeriod = inv.items.some((x) => x.period);
+  const bank = co.bank, hasBank = !!(bank.account || bank.sortCode);
+  const acc = co.accounts;
+
   return (
-    <div style={{ background: "#e9e9ee", minHeight: "100vh", padding: 24 }}>
-      <div className="no-print" style={{ maxWidth: 820, margin: "0 auto 12px", textAlign: "right" }}><PrintButton /></div>
-      <div className="print-sheet">
-        <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 40 }}>
+    <div className="inv-screen">
+      <div className="no-print inv-bar"><PrintButton /></div>
+      <div className="inv-page">
+        <header className="inv-top">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          {co.logo ? <img className="inv-logo" src={co.logo} alt={co.name} /> : <div className="inv-name">{co.name}</div>}
+          <div className="inv-title"><h1>{quote ? "Quote" : "Invoice"}</h1><div className="inv-no">{i.number}</div></div>
+        </header>
+        <div className="inv-rule" />
+
+        <section className="inv-who">
           <div>
-            <div style={{ fontSize: 22, fontWeight: 700 }}>{s.company.name}</div>
-            <div style={{ color: "#555", whiteSpace: "pre-line", marginTop: 6 }}>{[s.company.address, s.company.email, s.company.phone].filter(Boolean).join("\n")}</div>
-            {s.company.vatNumber && <div style={{ color: "#555" }}>VAT {s.company.vatNumber}</div>}
+            <div className="inv-label">{quote ? "Quote for" : "Invoice to"}</div>
+            <div className="inv-org">{org}</div>
+            {[person, ...(client?.address ?? "").split(/\r?\n/), client?.email ?? ""].map((x) => x.trim()).filter(Boolean).map((line, k) => <div key={k}>{line}</div>)}
+            {i.subject && <div className="inv-subject">{i.subject}</div>}
           </div>
-          <div style={{ textAlign: "right" }}>
-            <div style={{ fontSize: 28, fontWeight: 300, textTransform: "uppercase", letterSpacing: ".08em" }}>{i.kind}</div>
-            <div style={{ fontFamily: "monospace", marginTop: 6 }}>{i.number}</div>
-            <div style={{ color: "#555", marginTop: 6 }}>Issued {date(i.issueDate)}</div>
-            {i.dueDate && <div style={{ color: "#555" }}>{i.kind === "quote" ? "Valid until" : "Due"} {date(i.dueDate)}</div>}
-          </div>
-        </div>
-        <div style={{ marginBottom: 30 }}>
-          <div style={{ color: "#888", fontSize: 11, letterSpacing: ".12em", textTransform: "uppercase" }}>Bill to</div>
-          <div style={{ fontWeight: 600, marginTop: 4 }}>{client?.name}</div>
-          <div style={{ color: "#555", whiteSpace: "pre-line" }}>{[client?.company, client?.address, client?.email].filter(Boolean).join("\n")}</div>
-        </div>
-        <table className="table">
-          <thead><tr><th>Description</th><th className="num">Qty</th><th className="num">Unit price</th><th className="num">Amount</th></tr></thead>
-          <tbody>{inv.items.map((x) => <tr key={x.id}><td>{x.description}</td><td className="num">{x.quantity}</td><td className="num">{money(x.unitPrice, cur)}</td><td className="num">{money(x.quantity * x.unitPrice, cur)}</td></tr>)}</tbody>
+          <dl className="inv-meta">
+            <dt>{quote ? "Quote date" : "Invoice date"}</dt><dd>{longDate(i.issueDate)}</dd>
+            {i.dueDate && <><dt>{quote ? "Valid until" : "Due date"}</dt><dd>{longDate(i.dueDate)}</dd></>}
+            {!quote && <><dt>Payment reference</dt><dd>{i.number}</dd></>}
+            <dt>Currency</dt><dd>{cur}</dd>
+          </dl>
+        </section>
+
+        <table className="inv-lines">
+          <thead><tr><th>Description</th>{hasPeriod && <th>Period</th>}<th className="r">Qty</th><th className="r">Amount</th></tr></thead>
+          <tbody>
+            {inv.items.map((x) => (
+              <tr key={x.id}>
+                <td><b>{x.description}</b>{x.detail && <div className="inv-detail">{x.detail}</div>}</td>
+                {hasPeriod && <td className="nowrap">{x.period}</td>}
+                <td className="r">{x.quantity}</td>
+                <td className="r">{money(x.quantity * x.unitPrice, cur)}</td>
+              </tr>
+            ))}
+          </tbody>
         </table>
-        <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 20 }}>
-          <div style={{ minWidth: 260 }}>
-            <Row k="Total" v={money(inv.total, cur)} bold />
-            {i.depositPercent ? <Row k={`Deposit due (${i.depositPercent}%)`} v={money((inv.total * i.depositPercent) / 100, cur)} /> : null}
-            {inv.paid > 0 && <Row k="Paid" v={money(inv.paid, cur)} />}
-            {inv.paid > 0 && <Row k="Balance due" v={money(inv.balance, cur)} bold />}
-          </div>
+
+        <div className="inv-sums">
+          <div><span>Subtotal</span><b>{money(inv.total, cur)}</b></div>
+          <div><span>VAT</span><b>{co.vatNumber ? "Included where shown" : "Not applicable"}</b></div>
+          {(deposit > 0 || inv.paid > 0) && <div><span>Invoice total</span><b>{money(inv.total, cur)}</b></div>}
+          {inv.paid > 0 && <div><span>Paid</span><b>{money(inv.paid, cur)}</b></div>}
+          <div className="inv-total"><span>{dueLabel}</span><b>{money(due, cur)}</b></div>
         </div>
-        {(i.notes || s.company.bankDetails) && (
-          <div style={{ marginTop: 40, color: "#444", whiteSpace: "pre-wrap", fontSize: 13 }}>
-            {i.notes}{i.notes && s.company.bankDetails ? "\n\n" : ""}{s.company.bankDetails && `Payment details\n${s.company.bankDetails}`}
-          </div>
+
+        {!quote && (
+          <section className="inv-panels">
+            <div className="inv-panel">
+              <h2>How to pay</h2>
+              {hasBank ? (
+                <>
+                  <p>Bank transfer to <b>{bank.payee || co.name}</b></p>
+                  {bank.name && <p>Bank: <b>{bank.name}</b></p>}
+                  {bank.sortCode && <p>Sort code: <b>{sortCode(bank.sortCode)}</b></p>}
+                  {bank.account && <p>Account number: <b>{bank.account}</b></p>}
+                  <p>Reference: <b>{i.number}</b> or your company name</p>
+                </>
+              ) : co.bankDetails ? <>{co.bankDetails.split(/\r?\n/).filter(Boolean).map((l, k) => <p key={k}>{l}</p>)}<p>Reference: <b>{i.number}</b></p></>
+                : <p>Please reply to this invoice for payment details.</p>}
+              {i.stripeLinkUrl && <p>Or pay by card: {i.stripeLinkUrl.replace(/^https?:\/\//, "")}</p>}
+            </div>
+            <div className="inv-panel">
+              <h2>Questions about this invoice</h2>
+              <p>{[acc.name, co.name].filter(Boolean).join(", ")}</p>
+              {(acc.email || co.email) && <p>{acc.email || co.email}</p>}
+              {(acc.phone || co.phone) && <p>{acc.phone || co.phone}</p>}
+              {acc.clientArea && <p>Client area: {acc.clientArea.replace(/^https?:\/\//, "")}</p>}
+            </div>
+          </section>
         )}
+
+        {i.notes && <p className="inv-notes">{i.notes}</p>}
+        {i.terms && <p className="inv-terms">{i.terms}</p>}
+
+        <footer className="inv-foot"><span>{legalLine(co)}</span>{co.website && <span>{co.website.replace(/^https?:\/\//, "")}</span>}</footer>
       </div>
     </div>
   );
-}
-
-function Row({ k, v, bold }: { k: string; v: string; bold?: boolean }) {
-  return <div style={{ display: "flex", justifyContent: "space-between", padding: "6px 0", borderBottom: "1px solid #eee", fontWeight: bold ? 700 : 400 }}><span>{k}</span><span>{v}</span></div>;
 }

@@ -11,7 +11,7 @@ export default async function NewInvoice({ searchParams }: { searchParams: Promi
   return (
     <>
       <PageHead eyebrow="Finance" title={kind === "quote" ? "New quote" : "New invoice"} />
-      <div className="card"><InvoiceEditor clients={await clientOptions()} projects={await projectOptions()} currency={s.currency} clientId={clientId} kind={kind} /></div>
+      <div className="card"><InvoiceEditor clients={await clientOptions()} projects={await projectOptions()} currency={s.currency} clientId={clientId} kind={kind} defaultTerms={kind === "quote" ? "" : s.company.invoiceTerms} /></div>
     </>
   );
 }

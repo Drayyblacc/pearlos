@@ -58,11 +58,11 @@ export default async function SettingsPage() {
             <Field label="Company phone"><input className="input" name="company_phone" defaultValue={s.company.phone} /></Field>
             <Field label="VAT number"><input className="input" name="company_vat" defaultValue={s.company.vatNumber} /></Field>
             <Field label="Address" full><textarea className="textarea" name="company_address" defaultValue={s.company.address} /></Field>
-            <Field label="Bank details printed on invoices" full><textarea className="textarea" name="company_bank" defaultValue={s.company.bankDetails} /></Field>
+            <input type="hidden" name="company_bank" value={s.company.bankDetails} />
             <Field label="Default currency">
               <select className="select" name="currency" defaultValue={s.currency}>{["GBP", "USD", "EUR", "ZAR", "ZWG"].map((c) => <option key={c}>{c}</option>)}</select>
             </Field>
-            <Field label="Invoice number prefix"><input className="input" name="invoice_prefix" defaultValue={s.invoicePrefix} /></Field>
+
             <Field label="Monthly income target"><input className="input" name="monthly_target" type="number" defaultValue={s.monthlyTarget} /></Field>
             <Field label="Team paid AI budget (USD). When any limit is reached, everyone except you uses free models until it resets. Leave empty for no limit" full>
               <div className="row wrap" style={{ gap: 10 }}>
@@ -71,6 +71,33 @@ export default async function SettingsPage() {
                 <label className="row" style={{ gap: 6 }}><span className="faint">Per month</span><input className="input" name="ai_budget" type="number" min="0" step="0.5" defaultValue={s.aiMonthlyBudget || ""} style={{ width: 110 }} /></label>
               </div>
             </Field>
+          </div>
+        </div>
+        <div className="card">
+          <div className="card-head"><span className="h2">Invoices</span><span className="faint" style={{ fontSize: 12.5 }}>What is printed on every invoice. The layout itself is fixed.</span></div>
+          <div className="form-grid">
+            <Field label="Logo at the top left (PNG, JPG or WebP, under 600 KB). The company name is printed when there is none" full>
+              <div className="row wrap" style={{ gap: 14 }}>
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                {s.company.logo && <img src={s.company.logo} alt="Current logo" style={{ height: 44, background: "#fff", borderRadius: 6, padding: 4 }} />}
+                <input type="file" name="company_logo" accept="image/png,image/jpeg,image/webp" />
+                {s.company.logo && <label className="check"><input type="checkbox" name="company_logo_remove" /> Remove the logo</label>}
+              </div>
+            </Field>
+            <Field label="Invoice number prefix (numbers read INV-2026-001)"><input className="input" name="invoice_prefix" defaultValue={s.invoicePrefix} /></Field>
+            <Field label="Next invoice number this year, to carry on a sequence started elsewhere"><input className="input" name="invoice_start" type="number" min={1} defaultValue={s.invoiceStartAt ?? 1} /></Field>
+            <Field label="Company registration number"><input className="input" name="company_number" defaultValue={s.company.number} /></Field>
+            <Field label="Registered in"><input className="input" name="company_registered_in" defaultValue={s.company.registeredIn} placeholder="England and Wales" /></Field>
+            <Field label="Website shown at the foot"><input className="input" name="company_website" defaultValue={s.company.website} placeholder="example.co.uk" /></Field>
+            <Field label="Bank account name (leave empty to use the company name)"><input className="input" name="bank_payee" defaultValue={s.company.bank.payee} autoComplete="off" /></Field>
+            <Field label="Bank"><input className="input" name="bank_name" defaultValue={s.company.bank.name} autoComplete="off" /></Field>
+            <Field label="Sort code"><input className="input" name="bank_sort" defaultValue={s.company.bank.sortCode} autoComplete="off" /></Field>
+            <Field label="Account number"><input className="input" name="bank_account" defaultValue={s.company.bank.account} autoComplete="off" /></Field>
+            <Field label="Who to ask about an invoice"><input className="input" name="accounts_name" defaultValue={s.company.accounts.name} placeholder="Accounts Team" /></Field>
+            <Field label="Accounts email"><input className="input" name="accounts_email" defaultValue={s.company.accounts.email} /></Field>
+            <Field label="Accounts phone, with hours if you like"><input className="input" name="accounts_phone" defaultValue={s.company.accounts.phone} placeholder="+44 20 0000 0000, business hours" /></Field>
+            <Field label="Client area address"><input className="input" name="accounts_area" defaultValue={s.company.accounts.clientArea} /></Field>
+            <Field label="Statement printed in bold under the notes of each new invoice. It can be changed or removed on any one invoice" full><textarea className="textarea" name="invoice_terms" defaultValue={s.company.invoiceTerms} /></Field>
           </div>
         </div>
         <div className="card">

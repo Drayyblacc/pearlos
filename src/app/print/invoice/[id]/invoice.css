@@ -1,0 +1,60 @@
+/* The house invoice. Sizes are in CSS pixels on an A4 page (794 by 1123) and match the reference invoice INV-2026-032. */
+@page { size: A4; margin: 0; }
+.inv-screen { background: #e9e9ee; min-height: 100vh; padding: 24px 0; }
+.inv-bar { width: 794px; margin: 0 auto 12px; text-align: right; }
+.inv-page { position: relative; box-sizing: border-box; width: 794px; min-height: 1123px; margin: 0 auto; padding: 60px 68px 96px; background: #fff; color: #26253a;
+  font-family: "Inter", Arial, Helvetica, sans-serif; font-size: 12.52px; line-height: 17.75px; -webkit-font-smoothing: antialiased; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+.inv-page * { box-sizing: border-box; }
+.inv-page b { font-weight: 600; color: #1b1a2e; }
+
+.inv-top { display: flex; justify-content: space-between; align-items: flex-start; height: 84px; }
+.inv-logo { height: 56.9px; width: auto; display: block; }
+.inv-name { font-size: 24px; font-weight: 700; line-height: 58px; }
+.inv-title { text-align: right; }
+.inv-title h1 { color: #1b1a2e; margin: 2.8px 0 0; font-size: 32px; line-height: 40px; font-weight: 700; letter-spacing: -0.01em; }
+.inv-no { margin-top: 8.2px; font-size: 16px; line-height: 20px; font-weight: 700; color: #4a3dd9; }
+.inv-rule { height: 4.4px; margin-top: 14.5px; border-radius: 2px; background: #6b5bff; }
+
+.inv-who { display: flex; justify-content: space-between; margin-top: 24px; }
+.inv-who > div { width: 370px; }
+.inv-label { font-size: 9.4px; line-height: 12px; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase; color: #6b6a7e; margin: 0.8px 0 6px; }
+.inv-org { font-weight: 600; color: #1b1a2e; }
+.inv-subject { margin-top: 11px; font-size: 12px; color: #6b6a7e; }
+.inv-meta { display: grid; grid-template-columns: 136px 1fr; width: 270px; margin: 5px 0 0; row-gap: 8.5px; font-size: 12.6px; align-content: start; align-self: flex-start; }
+.inv-meta dt { color: #6b6a7e; }
+.inv-meta dd { margin: 0; font-weight: 600; color: #1b1a2e; }
+
+.inv-lines { width: 100%; margin-top: 30px; border-collapse: collapse; }
+.inv-lines th { height: 28px; padding: 0 11px; text-align: left; font-size: 9.6px; font-weight: 700; letter-spacing: 0.13em; text-transform: uppercase; color: #6b6a7e; background: #f3f1ff; border-bottom: 1.5px solid #1b1a2e; }
+.inv-lines td { padding: 11.1px 11px 7.4px; vertical-align: top; border-bottom: 1.5px solid #e2e0f2; }
+.inv-lines .r { text-align: right; }
+.inv-lines .nowrap { white-space: nowrap; }
+.inv-lines th:first-child, .inv-lines td:first-child { width: 55%; }
+.inv-detail { font-size: 11.75px; max-width: 330px; margin-top: -0.7px; color: #3a3950; }
+
+.inv-sums { width: 272px; margin: 16.1px 0 0 auto; }
+.inv-sums > div { display: flex; justify-content: space-between; align-items: center; height: 31.3px; padding: 0 11.7px 0 11px; }
+.inv-sums .inv-total { height: 36.5px; margin-top: 0; padding: 0 12px 0 11px; border-radius: 7px; background: #1b1a2e; color: #fff; font-size: 15.5px; font-weight: 700; position: relative; }
+.inv-sums .inv-total span { font-weight: 700; }
+.inv-sums .inv-total b { font-weight: 700; color: #fff; }
+.inv-sums .inv-total::after { content: ""; position: absolute; left: 122.5px; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,.14); }
+
+.inv-panels { display: flex; justify-content: space-between; margin-top: 16.6px; }
+.inv-panel { width: 314px; padding: 10px 16px 11.7px 17px; border-left: 3px solid #6b5bff; border-radius: 0 7px 7px 0; background: #f3f1ff; }
+.inv-panel h2 { color: #1b1a2e; margin: 0 0 6.6px; font-size: 13.5px; line-height: 22px; font-weight: 600; }
+.inv-panel p { margin: 0 0 2.75px; color: #3a3950; font-size: 11.75px; line-height: 17px; }
+.inv-panel p b { color: #1b1a2e; }
+
+.inv-notes, .inv-terms { margin: 16px 0 0; font-size: 10.8px; line-height: 15.2px; color: #3a3950; white-space: pre-line; }
+.inv-terms { margin-top: 5.9px; font-weight: 600; color: #1b1a2e; }
+
+.inv-foot { position: absolute; left: 68px; right: 68px; bottom: 33.3px; display: flex; justify-content: space-between; gap: 40px; padding-top: 11.2px; border-top: 1px solid #e2e0f2; font-size: 9.6px; line-height: 14px; color: #6b6a7e; }
+.inv-foot span:first-child { max-width: 540px; }
+.inv-foot span:last-child { white-space: nowrap; }
+
+@media print {
+  html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+  .inv-screen { background: #fff; padding: 0; min-height: 0; }
+  .inv-page { margin: 0; width: 210mm; min-height: 297mm; }
+  .inv-lines tr, .inv-panels, .inv-sums { break-inside: avoid; }
+}

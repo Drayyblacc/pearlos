@@ -3,7 +3,17 @@ import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
 
 export type AppSettings = {
-  company: { name: string; email: string; phone: string; address: string; vatNumber: string; bankDetails: string };
+  company: {
+    name: string; email: string; phone: string; address: string; vatNumber: string; bankDetails: string;
+    // what the printed invoice needs beyond the basics
+    number: string; registeredIn: string; website: string; logo: string;
+    bank: { payee: string; name: string; sortCode: string; account: string };
+    accounts: { name: string; email: string; phone: string; clientArea: string };
+    // printed in bold under the notes of each new invoice unless removed on that invoice
+    invoiceTerms: string;
+  };
+  // the lowest number the next invoice of the year may take, for carrying on a sequence begun elsewhere
+  invoiceStartAt?: number;
   currency: string;
   invoicePrefix: string;
   monthlyTarget: number;
@@ -40,7 +50,13 @@ export type AppSettings = {
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
-  company: { name: "My Company", email: "", phone: "", address: "", vatNumber: "", bankDetails: "" },
+  company: {
+    name: "My Company", email: "", phone: "", address: "", vatNumber: "", bankDetails: "",
+    number: "", registeredIn: "England and Wales", website: "", logo: "",
+    bank: { payee: "", name: "", sortCode: "", account: "" },
+    accounts: { name: "", email: "", phone: "", clientArea: "" },
+    invoiceTerms: "",
+  },
   currency: "GBP",
   invoicePrefix: "INV",
   monthlyTarget: 10000,
@@ -83,7 +99,11 @@ export async function getSettings(): Promise<AppSettings> {
   return {
     ...DEFAULT_SETTINGS,
     ...v,
-    company: { ...DEFAULT_SETTINGS.company, ...v.company },
+    company: {
+      ...DEFAULT_SETTINGS.company, ...v.company,
+      bank: { ...DEFAULT_SETTINGS.company.bank, ...v.company?.bank },
+      accounts: { ...DEFAULT_SETTINGS.company.accounts, ...v.company?.accounts },
+    },
     alerts: { ...DEFAULT_SETTINGS.alerts, ...v.alerts },
     prospecting: { ...DEFAULT_SETTINGS.prospecting, ...v.prospecting },
     agent: { ...DEFAULT_SETTINGS.agent, ...v.agent },
