@@ -6,7 +6,7 @@ import { and, eq, inArray, isNull, ne, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import type { MailAccount, User } from "@/db/schema";
 import { decrypt } from "./crypto";
-import { refusedSignIn } from "./mailhost";
+import { refusedSignIn, SignInRefused } from "./mailhost";
 
 export const MAIL_PRESETS = {
   "20i": { label: "20i (Stackmail)", imapHost: "imap.stackmail.com", imapPort: 993, smtpHost: "smtp.stackmail.com", smtpPort: 465 },
@@ -72,7 +72,7 @@ export async function testMailAccount(a: { imapHost: string; imapPort: number; s
     await withImap({ ...a, passwordEnc: "" }, async (c) => { await c.mailboxOpen("INBOX"); }, password);
   } catch (e) {
     const err = e as Error & { authenticationFailed?: boolean; responseText?: string; code?: string };
-    if (err.authenticationFailed) throw new Error(refusedSignIn(a.imapHost, err.responseText));
+    if (err.authenticationFailed) throw new SignInRefused(refusedSignIn(a.imapHost, err.responseText));
     const why = err.code === "ENOTFOUND" ? "server name not found" : err.responseText || err.message;
     throw new Error(`Incoming mail (IMAP) failed: ${why}`);
   }

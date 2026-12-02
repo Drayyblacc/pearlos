@@ -61,7 +61,7 @@ export function AddMailboxForm({ colleagues }: { colleagues: Person[] }) {
         <div className="field"><label>IMAP port</label><input className="input" name="imapPort" type="number" value={p.imapPort} onChange={(e) => setP({ ...p, imapPort: Number(e.target.value) })} /></div>
         <div className="field"><label>Outgoing server (SMTP)</label><input className="input" name="smtpHost" value={p.smtpHost} onChange={(e) => setP({ ...p, smtpHost: e.target.value })} /></div>
         <div className="field"><label>SMTP port</label><input className="input" name="smtpPort" type="number" value={p.smtpPort} onChange={(e) => setP({ ...p, smtpPort: Number(e.target.value) })} /></div>
-        <div className="field full"><label>Username (leave empty to use the email address)</label><input className="input" name="username" defaultValue={v.username} key={"u" + (v.username ?? "")} /></div>
+        <div className="field full"><label>Username (leave empty to use the email address)</label><input className="input" name="loginName" autoComplete="off" data-1p-ignore data-lpignore="true" data-bwignore="true" defaultValue={v.username} key={"u" + (v.username ?? "")} /></div>
         <AccessPicker scope="PERSONAL" shared={[]} colleagues={colleagues} />
       </div>
       {preset === "gmail" && (

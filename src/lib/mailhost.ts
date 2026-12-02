@@ -38,3 +38,22 @@ export function refusedSignIn(imapHost: string, serverSaid?: string): string {
   }
   return `The mail server refused that email and password. Check the username is the full email address. Many providers also want an app password here instead of your normal one.${said}`;
 }
+
+/** Thrown when the mail server itself says no to the username and password, as opposed to not being reachable. */
+export class SignInRefused extends Error {}
+
+/**
+ * One corrected second attempt after a refusal, or null when there is nothing worth trying.
+ * A space picked up at either end of a pasted password comes first; next a Username box holding something other than the email address.
+ */
+export function secondAttempt(email: string, username: string, password: string): { username: string; password: string; fixed: "space" | "user" } | null {
+  if (password.trim() !== password && password.trim()) return { username, password: password.trim(), fixed: "space" };
+  if (username.toLowerCase() !== email.toLowerCase()) return { username: email, password, fixed: "user" };
+  return null;
+}
+
+/** States exactly what was sent, so a wrong username or a mangled password shows itself. Never includes the password. */
+export function whatWasTried(username: string, host: string, port: number, password: string): string {
+  const odd = /[^\x20-\x7e]/.test(password) ? " It contains a character outside the standard keyboard set, which some mail servers do not accept." : "";
+  return ` What was sent: username "${username}", server ${host} port ${port}, a password of ${password.length} characters. If that count is not the length of your password, something added to it or cut it on the way in.${odd}`;
+}

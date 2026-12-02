@@ -1,6 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
-import { mailHostOf } from "@/lib/mailhost";
+import { mailHostOf, secondAttempt, SignInRefused, whatWasTried } from "@/lib/mailhost";
 import { redirect } from "next/navigation";
 import { eq } from "drizzle-orm";
 import { db, t } from "@/db";
@@ -33,22 +33,31 @@ export async function addMailAccount(_: MailState, fd: FormData): Promise<MailSt
   const acc = {
     label: str(fd.get("label")) ?? user.name,
     email,
-    username: str(fd.get("username")) ?? email,
+    username: str(fd.get("loginName")) ?? email,
     imapHost: fill(str(fd.get("imapHost"))),
     imapPort: Number(fd.get("imapPort")) || 993,
     smtpHost: fill(str(fd.get("smtpHost"))),
     smtpPort: Number(fd.get("smtpPort")) || 465,
   };
-  const values = { label: str(fd.get("label")) ?? "", email, username: str(fd.get("username")) ?? "", preset: str(fd.get("preset")) ?? "custom" };
+  const values = { label: str(fd.get("label")) ?? "", email, username: str(fd.get("loginName")) ?? "", preset: str(fd.get("preset")) ?? "custom" };
   const onGmail = /(^|\.)gmail\.com$|(^|\.)googlemail\.com$/i.test(acc.imapHost);
   // Google shows its app passwords in four groups with spaces between; the spaces are not part of it
-  const password = onGmail ? typed.replace(/\s+/g, "") : typed;
+  let password = onGmail ? typed.replace(/\s+/g, "") : typed;
+  let corrected = "";
   if (!email.includes("@") || !password || !acc.imapHost || !acc.smtpHost) return { error: "Email, password and both servers are required.", values };
   if (process.env.PEARL_ALLOW_PRIVATE_FETCH !== "1" && (![143, 993].includes(acc.imapPort) || ![25, 465, 587, 2525].includes(acc.smtpPort))) return { error: "Use a standard mail port: 993 or 143 for incoming, 465 or 587 for outgoing.", values };
   try {
     // mail servers must be on the public internet, so this form cannot be used to probe the server's own network
     await assertPublicHost(acc.imapHost); await assertPublicHost(acc.smtpHost);
-    await testMailAccount(acc, password);
+    try {
+      await testMailAccount(acc, password);
+    } catch (first) {
+      // one corrected retry only, so a real wrong password cannot turn into a run of failed sign ins that gets the address locked out
+      const again = first instanceof SignInRefused ? secondAttempt(email, acc.username, password) : null;
+      if (!again) throw first;
+      try { await testMailAccount({ ...acc, username: again.username }, again.password); } catch { throw first; }
+      acc.username = again.username; password = again.password; corrected = again.fixed;
+    }
   } catch (e) {
     // a refusal is often the right password at the wrong company, so look up where this address's mail really goes
     const livesAt = await mailHostOf(domain);
@@ -58,14 +67,15 @@ export async function addMailAccount(_: MailState, fd: FormData): Promise<MailSt
       : livesAt === "microsoft" && !onMicrosoft ? " Note: mail for this address is delivered to Microsoft (Outlook or Microsoft 365). Unless you also keep a separate mailbox for it at the provider you picked, the password you know belongs to the Microsoft mailbox, and Microsoft mailboxes cannot be connected here yet."
       : livesAt === "20i" && !/stackmail\.com$/i.test(acc.imapHost) ? " Found the likely cause: mail for this address is handled by 20i. Choose 20i (Stackmail) as the provider."
       : "";
-    return { error: (e as Error).message + extra, values };
+    const sent = e instanceof SignInRefused ? whatWasTried(acc.username, acc.imapHost, acc.imapPort, password) : "";
+    return { error: (e as Error).message + sent + extra, values };
   }
   const scope = fd.get("scope") === "BUSINESS" ? "BUSINESS" : "PERSONAL";
   const share = scope === "BUSINESS" ? await pickedColleagues(fd, user.id) : { ids: [], names: [] };
   const [row] = await db.insert(t.mailAccounts).values({ ...acc, userId: user.id, passwordEnc: encrypt(password), scope, sharedWith: share.ids }).returning();
   await logActivity({ userId: user.id, action: "create", entity: "email", entityId: row.id,
     summary: scope === "PERSONAL" ? `${user.name} connected a personal mailbox` : `${user.name} connected business mailbox ${email}${share.names.length ? `, shared with ${share.names.join(", ")}` : ""}` });
-  redirect(`/inbox?src=${row.id}`);
+  redirect(`/inbox?src=${row.id}${corrected ? `&fixed=${corrected}` : ""}`);
 }
 
 export async function removeMailAccount(fd: FormData) {

@@ -10,7 +10,7 @@ import { dateTime } from "@/lib/format";
 
 type GRow = { id: string; threadId: string; from: string; subject: string; date: string; snippet: string; unread: boolean };
 
-export default async function Inbox({ searchParams }: { searchParams: Promise<{ src?: string; folder?: string; q?: string; error?: string; sent?: string }> }) {
+export default async function Inbox({ searchParams }: { searchParams: Promise<{ src?: string; folder?: string; q?: string; error?: string; sent?: string; fixed?: string }> }) {
   const user = await requireUser("inbox");
   const sp = await searchParams;
   const accounts = await myMailAccounts(user);
@@ -86,6 +86,8 @@ export default async function Inbox({ searchParams }: { searchParams: Promise<{ 
         </form>
       </PageHead>
       {sp.sent && <div className="flash ok">Email sent and saved to your Sent folder.</div>}
+      {sp.fixed === "space" && <div className="flash ok">Connected. The password you entered had a space at the start or end, which the mail server refused. It was removed and the sign in then worked.</div>}
+      {sp.fixed === "user" && <div className="flash ok">Connected. The Username box held something other than the email address, which the mail server refused. The email address was used instead.</div>}
       {failed && <div className="flash">Could not load mail: {failed}</div>}
       <div style={{ display: "grid", gridTemplateColumns: "230px 1fr 340px", gap: 16 }}>
         <div className="stack">

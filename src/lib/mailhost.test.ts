@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { classifyMx, refusedSignIn } from "./mailhost";
+import { classifyMx, refusedSignIn, secondAttempt, whatWasTried } from "./mailhost";
 
 describe("which company handles an address's mail", () => {
   it("recognises Google, for Gmail and for a company's own domain on Google Workspace", () => {
@@ -30,5 +30,24 @@ describe("what to say when a sign in is refused", () => {
     const text = refusedSignIn("imap.stackmail.com", "Authentication failed.");
     expect(text).toMatch(/full email address/);
     expect(text).toMatch(/Authentication failed\./);
+  });
+});
+
+describe("the one corrected retry after a refusal", () => {
+  it("removes a space pasted at the end of the password and keeps the username", () => {
+    expect(secondAttempt("a@b.co.uk", "a@b.co.uk", "secret ")).toMatchObject({ username: "a@b.co.uk", password: "secret" });
+  });
+  it("falls back to the email address when the Username box held something else", () => {
+    expect(secondAttempt("a@b.co.uk", "owner@elsewhere.com", "secret")).toMatchObject({ username: "a@b.co.uk", password: "secret" });
+  });
+  it("does not retry when there is nothing to correct, and leaves spaces inside a password alone", () => {
+    expect(secondAttempt("a@b.co.uk", "A@B.co.uk", "sec ret")).toBeNull();
+  });
+});
+
+describe("the account of what was sent", () => {
+  it("gives the username, server and password length but never the password", () => {
+    const text = whatWasTried("a@b.co.uk", "imap.stackmail.com", 993, "hunter2!");
+    expect(text).toMatch(/a@b\.co\.uk/); expect(text).toMatch(/8 characters/); expect(text).not.toMatch(/hunter2/);
   });
 });
