@@ -55,6 +55,9 @@
 @media print {
   html, body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
   .inv-screen { background: #fff; padding: 0; min-height: 0; }
-  .inv-page { margin: 0; width: 210mm; min-height: 297mm; }
-  .inv-lines tr, .inv-panels, .inv-sums { break-inside: avoid; }
+  /* an invoice long enough to run onto a second sheet keeps the same margins on every sheet, and the legal line sits at the foot of each */
+  .inv-page { margin: 0; width: 210mm; min-height: 297mm; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+  .inv-foot { position: fixed; }
+  .inv-lines thead { display: table-header-group; }
+  .inv-lines tr, .inv-panel, .inv-sums, .inv-notes, .inv-terms { break-inside: avoid; }
 }

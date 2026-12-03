@@ -1,4 +1,5 @@
 import "server-only";
+import { pdfEngine } from "./pdf";
 import { execFile } from "node:child_process";
 import { open, stat, statfs, truncate, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
@@ -113,6 +114,7 @@ export async function systemHealth() {
     heartbeat: { url: s.system?.heartbeatUrl ?? "", last: beat },
     failed: failed.map((r) => ({ key: r.key, name: r.key.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase()), result: r.lastResult ?? "", at: r.lastRunAt })),
     address, https: address.startsWith("https://"),
+    pdfEngine: pdfEngine(),
     owners, ownerTwoStep: owners.length > 0 && owners.every((o) => o.totp),
     mailboxes: mailboxes.length,
     alerts: s.alerts,

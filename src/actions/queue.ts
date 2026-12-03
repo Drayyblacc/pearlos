@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { invoicePdf, pdfEngine } from "@/lib/pdf";
 import { and, eq } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
@@ -40,7 +41,10 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
   if (await blocked(d.draftTo)) return { error: "This address asked not to be contacted. It is on the do not contact list." };
   await db.update(t.queueItems).set(d).where(eq(t.queueItems.id, item.id));
   try {
-    await sendMail(acc, { to: d.draftTo, cc: d.draftCc ?? undefined, subject: d.draftSubject ?? "", text: d.draftBody, inReplyTo: item.inReplyTo ?? undefined, references: item.references ?? undefined });
+    // an invoice or reminder goes out with the invoice itself attached, made the same way as the download
+    const attachments = item.invoiceId && (item.source === "invoice" || item.source === "reminder") && pdfEngine()
+      ? await invoicePdf(item.invoiceId).then((f) => [{ filename: f.name, content: f.file }]) : undefined;
+    await sendMail(acc, { to: d.draftTo, cc: d.draftCc ?? undefined, subject: d.draftSubject ?? "", text: d.draftBody, attachments, inReplyTo: item.inReplyTo ?? undefined, references: item.references ?? undefined });
   } catch (e) {
     await db.update(t.queueItems).set({ error: `Send failed: ${(e as Error).message}` }).where(eq(t.queueItems.id, item.id));
     return { error: `Send failed: ${(e as Error).message}` };

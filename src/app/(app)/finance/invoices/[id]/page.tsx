@@ -1,6 +1,7 @@
 import Link from "next/link";
+import { pdfEngine } from "@/lib/pdf";
 import { notFound } from "next/navigation";
-import { Printer, Pencil, Trash2, ArrowRightLeft } from "lucide-react";
+import { Printer, Pencil, Trash2, ArrowRightLeft, Download } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { loadInvoice } from "@/lib/invoice";
 import { PageHead, Status } from "@/components/ui";
@@ -21,7 +22,10 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
     <>
       <PageHead eyebrow={i.kind === "quote" ? "Quote" : "Invoice"} title={i.number} sub={inv.client?.name}>
         <Status value={i.status} />
-        <Link className="btn" href={`/print/invoice/${i.id}`} target="_blank"><Printer /> Print or PDF</Link>
+        <Link className="btn" href={`/print/invoice/${i.id}`} target="_blank"><Printer /> Print</Link>
+        {pdfEngine()
+          ? <a className="btn" href={`/api/invoice/${i.id}/pdf`}><Download /> Download PDF</a>
+          : <span className="btn" style={{ opacity: 0.5, cursor: "help" }} title="No browser is installed on the server to make PDFs with. The System page says how to add one. Until then, press Print and choose Save as PDF."><Download /> Download PDF</span>}
         <Link className="btn" href={`/finance/invoices/${i.id}/edit`}><Pencil /> Edit</Link>
         {i.kind === "quote" && <form action={convertQuote}><input type="hidden" name="id" value={i.id} /><button className="btn"><ArrowRightLeft /> Convert to invoice</button></form>}
         {user.role !== "MEMBER" && <form action={deleteInvoice}><input type="hidden" name="id" value={i.id} /><button className="btn danger"><Trash2 /></button></form>}

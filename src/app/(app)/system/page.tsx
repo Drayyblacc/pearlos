@@ -24,6 +24,9 @@ export default async function System() {
     ? { level: "ok", title: "Two step sign in is on for the owner", detail: "A stolen password alone cannot open Pearl OS." }
     : { level: "bad", title: "Two step sign in is off for the owner", detail: "The owner account opens everything here: client data, saved keys, the audit log.", fix: "Settings, Two step sign in. It takes two minutes with an authenticator app." });
 
+  checks.push(h.pdfEngine
+    ? { level: "ok", title: "Invoice PDFs can be made", detail: `Invoices are attached to their emails as PDFs, and can be downloaded, using ${h.pdfEngine}.` }
+    : { level: "warn", title: "Invoice PDFs cannot be made on this server yet", detail: "There is no browser installed to make them with, so invoice emails go out without the PDF and Download PDF is switched off. Print and Save as PDF still works from your own computer.", fix: "On the server run: sudo apt install -y chromium   Then restart Pearl OS: sh scripts/server.sh restart" });
   checks.push(h.https
     ? { level: "ok", title: "The address is encrypted (https)", detail: h.address }
     : { level: "warn", title: "The address is not encrypted (http)", detail: `${h.address || "No address set"}. Over Tailscale the traffic is still protected. On plain home WiFi it is not.`, fix: "Give it an https address (Tailscale can do this for free), then run: sh scripts/server.sh address https://your-address" });

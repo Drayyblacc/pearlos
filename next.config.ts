@@ -19,7 +19,7 @@ const csp = [
 
 const nextConfig: NextConfig = {
   experimental: { serverActions: { bodySizeLimit: "25mb" } },
-  serverExternalPackages: ["imapflow", "mailparser", "nodemailer", "mammoth", "sanitize-html"],
+  serverExternalPackages: ["imapflow", "mailparser", "nodemailer", "mammoth", "sanitize-html", "playwright-core"],
   poweredByHeader: false,
   async headers() {
     return [{

@@ -9,6 +9,7 @@ import { getSettings } from "@/lib/settings";
 import { loadInvoice } from "@/lib/invoice";
 import { money } from "@/lib/format";
 import { legalLine, longDate, sortCode } from "@/lib/invoicefmt";
+import { validPrintKey } from "@/lib/pdf";
 import { PrintButton } from "@/components/PrintButton";
 import "./invoice.css";
 
@@ -25,9 +26,10 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
  * The printed invoice. This is the house standard: the layout, sizes and colours are fixed, and only the
  * words and figures change from one invoice to the next. It fills one A4 page with the legal line at the foot.
  */
-export default async function PrintInvoice({ params }: { params: Promise<{ id: string }> }) {
-  await requireUser("finance");
+export default async function PrintInvoice({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ key?: string }> }) {
   const { id } = await params;
+  // the server's own PDF maker comes with a short lived pass for this one invoice; everyone else signs in
+  if (!validPrintKey(id, (await searchParams).key)) await requireUser("finance");
   const inv = await loadInvoice(id);
   if (!inv) notFound();
   const s = await getSettings();

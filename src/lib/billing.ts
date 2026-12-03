@@ -8,6 +8,7 @@ import { createPaymentLink, deactivateLink, paidThroughLink, stripeConfigured } 
 import { notify } from "./notify";
 import { money, date } from "./format";
 import { bankText, nextNumber, periodText } from "./invoicefmt";
+import { pdfEngine } from "./pdf";
 
 export async function nextInvoiceNumber(kind: "invoice" | "quote") {
   const s = await getSettings();
@@ -42,7 +43,7 @@ export async function draftInvoiceEmail(invoiceId: string, kind: "invoice" | "re
   const owed = inv.i.depositPercent && inv.paid === 0 ? (inv.total * inv.i.depositPercent) / 100 : inv.balance;
   const first = inv.client.name.split(" ")[0];
   const body = kind === "invoice"
-    ? `Hi ${first},\n\nPlease find invoice ${inv.i.number} below.\n\n${lines}\n\nTotal: ${money(inv.total, cur)}${inv.i.depositPercent ? `\nDeposit due now (${inv.i.depositPercent}%): ${money(owed, cur)}` : ""}\nDue by: ${date(inv.i.dueDate)}\n\n${link ? `Pay securely by card: ${link}\n\n` : ""}${bank ? `Or by bank transfer:\n${bank}\nReference: ${inv.i.number}\n\n` : ""}Any questions, just reply to this email.\n\nThank you.`
+    ? `Hi ${first},\n\n${pdfEngine() ? `Please find invoice ${inv.i.number} attached. A summary is below.` : `Please find invoice ${inv.i.number} below.`}\n\n${lines}\n\nTotal: ${money(inv.total, cur)}${inv.i.depositPercent ? `\nDeposit due now (${inv.i.depositPercent}%): ${money(owed, cur)}` : ""}\nDue by: ${date(inv.i.dueDate)}\n\n${link ? `Pay securely by card: ${link}\n\n` : ""}${bank ? `Or by bank transfer:\n${bank}\nReference: ${inv.i.number}\n\n` : ""}Any questions, just reply to this email.\n\nThank you.`
     : `Hi ${first},\n\nA friendly reminder that invoice ${inv.i.number} for ${money(inv.total, cur)} was due on ${date(inv.i.dueDate)}, and ${money(inv.balance, cur)} is still outstanding.\n\n${link ? `You can pay by card here: ${link}\n\n` : ""}${bank ? `Bank transfer details:\n${bank}\nReference: ${inv.i.number}\n\n` : ""}If you have already paid, thank you, and please ignore this message.\n\nKind regards`;
   const [item] = await db.insert(t.queueItems).values({
     source: kind, status: "drafted", externalId: `${kind}:${invoiceId}:${new Date().toISOString().slice(0, 10)}`,
