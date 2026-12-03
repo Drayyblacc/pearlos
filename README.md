@@ -256,3 +256,15 @@ The sign in page has a Forgot your password link. It emails a link that works on
 **Money in.** Finance, Match a bank statement: export the account's transactions as CSV from the bank and upload the file. Each payment is matched to an open invoice by the invoice number in its reference. A match is ticked only when the number is quoted and the amount is exactly what is owed; anything else is offered for a person to check. A bank line can never be recorded twice, so the same statement can be uploaded again. Card payments through Stripe are picked up on their own.
 
 **Who owes what.** Finance lists what each client owes, in the currency of the invoice. The headline figures count the home currency only, so rand is never added to pounds.
+
+## More than one currency
+
+A client can be billed in pounds, rand, dollars or euros. The invoice and its PDF stay in the client's currency. Your own figures (received, outstanding, overdue, income by month, the morning brief and the weekly report) are in your home currency and include every currency.
+
+**Rates.** Every morning at 06:40 the server fetches the European Central Bank reference rates and keeps them. The first fetch takes ninety days of history. If the source cannot be reached, the last kept rate carries on being used and the Finance page says how old it is. Finance, Exchange rates has a button to fetch now and a box to type a rate by hand; a hand typed rate is used until a newer published one arrives.
+
+**What is an estimate and what is not.** Money still owed in another currency is an estimate at the newest kept rate, and the page says how much of each figure that is. When a payment arrives, record the home money that actually landed in the bank on the payment. From then on that real figure is used. A payment with no home figure is counted at the rate of the day it was paid, and marked as an estimate until you fill it in.
+
+**Bank statements.** The statement is in your home currency. A payment quoting the number of an invoice in another currency is matched when the amount is within five in a hundred of the balance at the kept rate, to allow for bank fees and a moved rate. The page shows how much of the invoice it settles, which you can change before recording. The home money that arrived is stored with the payment.
+
+An invoice in a currency with no kept rate is left out of the figures, and the Finance page names the currency so it is never silently missing.

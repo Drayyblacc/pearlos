@@ -141,7 +141,23 @@ export const payments = pgTable("payments", {
   amount: doublePrecision("amount").notNull(),
   method: text("method"),
   paidAt: timestamp("paid_at", { withTimezone: true }).defaultNow().notNull(),
+  // for an invoice in another currency: the home money that actually arrived. Empty until it is known.
+  homeAmount: doublePrecision("home_amount"),
 });
+
+/**
+ * Exchange rates kept day by day, so totals in home money still work when the source cannot be reached.
+ * rate = how much home money one unit of the currency was worth on that day.
+ */
+export const fxRates = pgTable("fx_rates", {
+  id: id(),
+  day: text("day").notNull(), // YYYY-MM-DD, the day the rate was published for
+  currency: text("currency").notNull(),
+  home: text("home").notNull(),
+  rate: doublePrecision("rate").notNull(),
+  source: text("source").default("ECB").notNull(), // ECB, or manual when typed by a person
+  createdAt: created(),
+}, (x) => [uniqueIndex("fx_rates_day_currency_home").on(x.day, x.currency, x.home)]);
 
 /**
  * Files kept against a client, such as their agreement. One marked withInvoices is attached to every invoice

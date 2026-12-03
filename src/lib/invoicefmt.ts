@@ -118,20 +118,30 @@ export type Match = { invoice: OpenInvoice; sure: boolean; why: string } | null;
 const squash = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
 
 /**
- * Which open invoice a payment belongs to. Certain only when the payment quotes the invoice number and the amount is
- * that invoice's balance. A number with a different amount, or the client's name with the exact amount, is offered as a
- * suggestion for a person to confirm. Anything else is left unmatched: money is never filed on a guess.
+ * Which open invoice a payment belongs to. The statement is in home money. Certain only when the payment quotes the
+ * invoice number and the amount is that invoice's balance. A number with a different amount, or the client's name with
+ * the right amount, is offered as a suggestion for a person to confirm. Anything else is left unmatched: money is never
+ * filed on a guess.
+ *
+ * An invoice in another currency never arrives as its own figure, so `rateOf` says what one unit of that currency is
+ * worth in home money and the amount counts as right when it is within five in a hundred of the balance at that rate.
  */
-export function matchPayment(line: BankLine, open: OpenInvoice[], homeCurrency = "GBP"): Match {
+export function matchPayment(line: BankLine, open: OpenInvoice[], homeCurrency = "GBP", rateOf: (currency: string) => number | null = () => null): Match {
   const text = squash(line.text);
-  const sameMoney = (i: OpenInvoice) => Math.abs(i.balance - line.amount) < 0.005;
+  const other = (i: OpenInvoice) => i.currency !== homeCurrency;
+  const expected = (i: OpenInvoice) => (other(i) ? (rateOf(i.currency) ?? 0) * i.balance : i.balance);
+  const sameMoney = (i: OpenInvoice) => (other(i) ? expected(i) > 0 && Math.abs(line.amount - expected(i)) <= expected(i) * 0.05 : Math.abs(i.balance - line.amount) < 0.005);
   const byNumber = open.filter((i) => text.includes(squash(i.number)));
   if (byNumber.length === 1) {
     const i = byNumber[0];
-    return sameMoney(i) ? { invoice: i, sure: true, why: "quotes the invoice number and the amount matches" } : { invoice: i, sure: false, why: `quotes the invoice number but the amount differs from the ${i.balance.toFixed(2)} owed` };
+    if (!other(i)) return sameMoney(i) ? { invoice: i, sure: true, why: "quotes the invoice number and the amount matches" } : { invoice: i, sure: false, why: `quotes the invoice number but the amount differs from the ${i.balance.toFixed(2)} owed` };
+    if (!expected(i)) return { invoice: i, sure: false, why: `quotes the invoice number, but no exchange rate is kept for ${i.currency} so the amount cannot be checked` };
+    return sameMoney(i)
+      ? { invoice: i, sure: true, why: `quotes the invoice number, and the amount is right for ${i.currency} ${i.balance.toFixed(2)} at the kept rate (about ${expected(i).toFixed(2)})` }
+      : { invoice: i, sure: false, why: `quotes the invoice number, but ${i.currency} ${i.balance.toFixed(2)} is about ${expected(i).toFixed(2)} at the kept rate` };
   }
   const words = (name: string) => name.toUpperCase().split(/[^A-Z0-9]+/).filter((w) => w.length > 3 && !["LIMITED", "SERVICES", "GROUP", "CARE"].includes(w));
-  const byName = open.filter((i) => i.currency === homeCurrency && sameMoney(i) && words(i.client).some((w) => text.includes(w)));
-  if (byName.length === 1) return { invoice: byName[0], sure: false, why: "the payer's name and the amount match, but no invoice number was quoted" };
+  const byName = open.filter((i) => sameMoney(i) && words(i.client).some((w) => text.includes(w)));
+  if (byName.length === 1) return { invoice: byName[0], sure: false, why: other(byName[0]) ? `the payer's name matches and the amount is right for ${byName[0].currency} ${byName[0].balance.toFixed(2)} at the kept rate, but no invoice number was quoted` : "the payer's name and the amount match, but no invoice number was quoted" };
   return null;
 }

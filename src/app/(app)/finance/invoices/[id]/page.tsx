@@ -6,7 +6,10 @@ import { requireUser } from "@/lib/auth";
 import { loadInvoice } from "@/lib/invoice";
 import { PageHead, Status } from "@/components/ui";
 import { date, money } from "@/lib/format";
-import { setInvoiceStatus, recordPayment, deleteInvoice, convertQuote, queueInvoiceEmail } from "@/actions/finance";
+import { setInvoiceStatus, recordPayment, deleteInvoice, convertQuote, queueInvoiceEmail, setPaymentHome } from "@/actions/finance";
+import { getSettings } from "@/lib/settings";
+import { keptRates } from "@/lib/rates";
+import { rateOn } from "@/lib/fx";
 import { PaymentLinkButton } from "@/components/BillingBits";
 import { Send } from "lucide-react";
 import { Act } from "@/components/Act";
@@ -18,6 +21,10 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   if (!inv) notFound();
   const { i } = inv;
   const cur = i.currency;
+  // an invoice in another currency also shows what it is worth in home money, and each payment what actually arrived
+  const home = (await getSettings()).currency, other = cur !== home;
+  const rates = other ? await keptRates() : [];
+  const today = other ? rateOn(rates, cur, home) : null;
   return (
     <>
       <PageHead eyebrow={i.kind === "quote" ? "Quote" : "Invoice"} title={i.number} sub={inv.client?.name}>
@@ -44,7 +51,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           </table>
           <div className="row between" style={{ marginTop: 14 }}>
             <span className="muted">{i.depositPercent ? `Deposit ${i.depositPercent}%: ${money((inv.total * i.depositPercent) / 100, cur)}` : ""}</span>
-            <span className="big">{money(inv.total, cur)}</span>
+            <span style={{ textAlign: "right" }}><span className="big">{money(inv.total, cur)}</span>{today && <div className="faint" style={{ fontSize: 12.5 }}>about {money(inv.total * today.rate, home)} at the rate of {date(today.day)}</div>}</span>
           </div>
           {i.notes && <><div className="divider" /><p className="muted" style={{ whiteSpace: "pre-wrap" }}>{i.notes}</p></>}
         </div>
@@ -71,10 +78,23 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
           {i.kind === "invoice" && (
             <div className="card">
               <div className="card-head"><span className="h2">Payments</span><span className="muted">Balance {money(inv.balance, cur)}</span></div>
-              {inv.payments.map((p) => <div key={p.id} className="row between" style={{ padding: "6px 0" }}><span className="muted">{date(p.paidAt)} {p.method}</span><b>{money(p.amount, cur)}</b></div>)}
+              {inv.payments.map((p) => (
+                <div key={p.id} style={{ padding: "6px 0" }}>
+                  <div className="row between"><span className="muted">{date(p.paidAt)} {p.method}</span><b>{money(p.amount, cur)}</b></div>
+                  {other && (
+                    <form action={setPaymentHome} className="row" style={{ gap: 6, marginTop: 4, justifyContent: "flex-end", alignItems: "center" }}>
+                      <input type="hidden" name="id" value={p.id} />
+                      <span className="faint" style={{ fontSize: 12 }}>{p.homeAmount != null ? `${home} that arrived` : `${home} that arrived not recorded${rateOn(rates, cur, home, p.paidAt) ? `, counted as about ${money(p.amount * rateOn(rates, cur, home, p.paidAt)!.rate, home)}` : ""}`}</span>
+                      <input className="input" name="homeAmount" type="number" step="0.01" min="0" defaultValue={p.homeAmount != null ? p.homeAmount.toFixed(2) : ""} placeholder={home} style={{ width: 110, padding: "4px 8px" }} aria-label={`${home} that arrived for this payment`} />
+                      <button className="btn sm">Save</button>
+                    </form>
+                  )}
+                </div>
+              ))}
               <form action={recordPayment} className="stack" style={{ marginTop: 10 }}>
                 <input type="hidden" name="invoiceId" value={i.id} />
-                <input className="input" name="amount" type="number" step="0.01" placeholder="Amount received" defaultValue={inv.balance <= 0 ? "" : (inv.paid === 0 && i.depositPercent ? (inv.total * i.depositPercent) / 100 : inv.balance).toFixed(2)} required />
+                <input className="input" name="amount" type="number" step="0.01" placeholder={other ? `Amount of the invoice settled, in ${cur}` : "Amount received"} title={other ? `How much of the invoice this payment settles, in ${cur}` : undefined} defaultValue={inv.balance <= 0 ? "" : (inv.paid === 0 && i.depositPercent ? (inv.total * i.depositPercent) / 100 : inv.balance).toFixed(2)} required />
+                {other && <input className="input" name="homeAmount" type="number" step="0.01" min="0" placeholder={`${home} that arrived in the bank, if known`} title={`The ${home} that actually arrived. Leave empty if you do not know yet; it is counted at the day's rate until you fill it in`} />}
                 <div className="row"><input className="input" name="method" placeholder="Bank transfer" /><input className="input" name="paidAt" type="date" /></div>
                 <button className="btn primary">Record payment</button>
               </form>

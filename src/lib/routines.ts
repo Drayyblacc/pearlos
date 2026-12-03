@@ -7,7 +7,8 @@ import { logActivity } from "./log";
 import { notify } from "./notify";
 import { collectEmail, collectLeads, triagePending } from "./agent/inbox";
 import { checkPayments, chaseOverdue, runPlans } from "./billing";
-import { financeSummary } from "./finance";
+import { financeSummary, incomeSince } from "./finance";
+import { fetchRates } from "./rates";
 import { listDomains } from "./twentyi";
 import { getSecret } from "./secrets";
 import { getSettings } from "./settings";
@@ -38,6 +39,11 @@ export const ROUTINES: Def[] = [
     key: "payment_check", name: "Stripe payment check", everyMinutes: 15,
     description: "Marks invoices paid when the client pays through the Stripe link, and alerts you.",
     run: async () => { const r = await checkPayments(); return "skipped" in r && r.skipped ? r.skipped : `${r.checked} links checked, ${r.paid.length} payments recorded`; },
+  },
+  {
+    key: "rates", name: "Exchange rates", atTime: "06:40",
+    description: "Fetches the day's published exchange rates and keeps them, so totals in your own currency include invoices billed in other currencies. If the source cannot be reached the last kept rate is used.",
+    run: async () => { const r = await fetchRates(); return `Rates kept for ${r.day}`; },
   },
   {
     key: "plans", name: "Monthly and yearly plans", atTime: "07:00",
@@ -206,15 +212,14 @@ async function weeklyReport() {
     waiting: sql<number>`count(*) filter (where status = 'drafted' and spam = false)::int`,
   }).from(t.queueItems).where(gte(t.queueItems.createdAt, since));
   const [money7] = (await db.execute(sql`select
-    coalesce((select sum(amount) from payments where paid_at >= ${since.toISOString()}::timestamptz),0)::float as income,
     coalesce((select sum(amount) from expenses where personal = false and spent_at >= ${since.toISOString()}::timestamptz),0)::float as spent,
     (select count(*) from clients where created_at >= ${since.toISOString()}::timestamptz)::int as new_clients,
-    (select count(*) from tasks where status = 'done' and updated_at >= ${since.toISOString()}::timestamptz and personal = false)::int as tasks_done`)) as unknown as { income: number; spent: number; new_clients: number; tasks_done: number }[];
+    (select count(*) from tasks where status = 'done' and updated_at >= ${since.toISOString()}::timestamptz and personal = false)::int as tasks_done`)) as unknown as { spent: number; new_clients: number; tasks_done: number }[];
   const fin = await financeSummary();
   return [
     `Enquiries: ${q.inbound} (${q.website} from the website). Replies sent: ${q.sent}. Still waiting: ${q.waiting}.`,
     `New clients and leads: ${money7.new_clients}. Tasks finished: ${money7.tasks_done}.`,
-    `Money in: ${money(money7.income, s.currency)}. Business spending: ${money(money7.spent, s.currency)}.`,
+    `Money in: ${money(await incomeSince(since), s.currency)}. Business spending: ${money(money7.spent, s.currency)}.`,
     `Outstanding: ${money(fin.outstanding, s.currency)}${fin.overdueCount ? `, overdue ${money(fin.overdue, s.currency)} on ${fin.overdueCount} invoices` : ""}.`,
   ].join("\n");
 }

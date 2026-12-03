@@ -11,6 +11,8 @@ import { str, toDate, toNum } from "@/lib/format";
 import { nextInvoiceNumber as nextNumber } from "@/lib/billing";
 import { anchorOf, bankDate, matchPayment, readStatement, type BankLine } from "@/lib/invoicefmt";
 import { openInvoices } from "@/lib/finance";
+import { fetchRates, keptRates, setManualRate } from "@/lib/rates";
+import { CURRENCIES, rateOn } from "@/lib/fx";
 import { notify } from "@/lib/notify";
 import { money } from "@/lib/format";
 
@@ -79,14 +81,65 @@ export async function recordPayment(fd: FormData) {
   const invoiceId = String(fd.get("invoiceId"));
   const amount = toNum(fd.get("amount"));
   if (!amount || amount <= 0) return;
-  await db.insert(t.payments).values({ invoiceId, amount, method: str(fd.get("method")), paidAt: toDate(fd.get("paidAt")) ?? new Date() });
+  const [before] = await db.select({ currency: t.invoices.currency }).from(t.invoices).where(eq(t.invoices.id, invoiceId));
+  if (!before) return;
+  const home = (await getSettings()).currency;
+  // for an invoice in another currency: the home money that arrived, when the person knows it
+  const arrived = before.currency !== home ? toNum(fd.get("homeAmount")) : null;
+  const homeAmount = arrived && arrived > 0 ? Math.round(arrived * 100) / 100 : null;
+  await db.insert(t.payments).values({ invoiceId, amount, method: str(fd.get("method")), paidAt: toDate(fd.get("paidAt")) ?? new Date(), homeAmount });
   const [r] = (await db.execute(sql`
     select coalesce((select sum(quantity*unit_price) from invoice_items where invoice_id = ${invoiceId}),0)::float as total,
            coalesce((select sum(amount) from payments where invoice_id = ${invoiceId}),0)::float as paid`)) as unknown as { total: number; paid: number }[];
   const status = r.paid >= r.total - 0.005 ? "paid" : "part_paid";
   const [inv] = await db.update(t.invoices).set({ status }).where(eq(t.invoices.id, invoiceId)).returning();
-  await logActivity({ userId: user.id, action: "create", entity: "payment", entityId: invoiceId, summary: `${user.name} recorded ${inv.currency} ${amount.toFixed(2)} against ${inv.number}` });
+  await logActivity({ userId: user.id, action: "create", entity: "payment", entityId: invoiceId, summary: `${user.name} recorded ${inv.currency} ${amount.toFixed(2)} against ${inv.number}${homeAmount ? `, ${home} ${homeAmount.toFixed(2)} arrived` : ""}` });
   revalidatePath(`/finance/invoices/${invoiceId}`);
+  revalidatePath("/finance");
+}
+
+/** Fills in, or corrects, the home money that arrived for a payment on an invoice in another currency. */
+export async function setPaymentHome(fd: FormData) {
+  const user = await requireUser("finance");
+  const id = String(fd.get("id")), arrived = toNum(fd.get("homeAmount"));
+  const [p] = await db.select({ id: t.payments.id, invoiceId: t.payments.invoiceId, amount: t.payments.amount, number: t.invoices.number, currency: t.invoices.currency })
+    .from(t.payments).innerJoin(t.invoices, eq(t.invoices.id, t.payments.invoiceId)).where(eq(t.payments.id, id));
+  const home = (await getSettings()).currency;
+  if (!p || p.currency === home) return;
+  const homeAmount = arrived && arrived > 0 ? Math.round(arrived * 100) / 100 : null;
+  await db.update(t.payments).set({ homeAmount }).where(eq(t.payments.id, id));
+  await logActivity({ userId: user.id, action: "update", entity: "payment", entityId: p.invoiceId, summary: homeAmount ? `${user.name} recorded that ${home} ${homeAmount.toFixed(2)} arrived for the ${p.currency} ${p.amount.toFixed(2)} paid on ${p.number}` : `${user.name} cleared the ${home} figure for a payment on ${p.number}` });
+  revalidatePath(`/finance/invoices/${p.invoiceId}`);
+  revalidatePath("/finance");
+}
+
+export type RateState = { ok?: string; error?: string } | undefined;
+
+/** Fetches the published rates now, without waiting for the morning run. */
+export async function refreshRates(_: RateState, _fd: FormData): Promise<RateState> {
+  const user = await requireUser("finance");
+  try {
+    const r = await fetchRates();
+    await logActivity({ userId: user.id, action: "update", entity: "settings", summary: `${user.name} fetched exchange rates (${r.day})` });
+    revalidatePath("/finance");
+    return { ok: `Rates kept. The newest published day is ${r.day}.` };
+  } catch (e) { return { error: `The rates could not be fetched: ${(e as Error).message}. The last kept rates stay in use.` }; }
+}
+
+/** Keeps a rate typed by a person, for when the source cannot be reached or its figure is not the one wanted. */
+export async function saveManualRate(_: RateState, fd: FormData): Promise<RateState> {
+  const user = await requireUser("finance");
+  if (user.role === "MEMBER") return { error: "Only the owner or an admin can set a rate by hand." };
+  const home = (await getSettings()).currency, currency = String(fd.get("currency") ?? ""), rate = toNum(fd.get("rate"));
+  if (!(CURRENCIES as readonly string[]).includes(currency) || currency === home) return { error: "Choose the currency." };
+  if (!rate || rate <= 0 || rate > 1000) return { error: `Type what one ${currency} is worth in ${home}, such as 0.043.` };
+  const known = rateOn(await keptRates(), currency, home);
+  // a slip of the decimal point would wreck every total, so a figure far from the last kept one is refused
+  if (known && known.source !== "manual" && (rate > known.rate * 2 || rate < known.rate / 2)) return { error: `That is far from the last published rate of ${known.rate.toFixed(5)}. Check the figure: it is what one ${currency} is worth in ${home}.` };
+  await setManualRate(currency, rate);
+  await logActivity({ userId: user.id, action: "update", entity: "settings", summary: `${user.name} set the ${currency} rate by hand to ${rate} ${home}` });
+  revalidatePath("/finance");
+  return { ok: `Kept: 1 ${currency} = ${rate} ${home}. It is used until a newer published rate arrives.` };
 }
 
 export async function deleteInvoice(fd: FormData) {
@@ -237,7 +290,9 @@ function readTable(text: string): string[][] {
 }
 
 export type BankRow = BankLine & { done: boolean; invoiceId: string; sure: boolean; why: string };
-export type BankState = { error?: string; ok?: string; rows?: BankRow[]; open?: { id: string; label: string }[] } | undefined;
+/** rate is what one unit of the invoice's currency is worth in home money; 1 for home invoices, 0 when no rate is kept */
+export type BankOpen = { id: string; label: string; currency: string; balance: number; rate: number };
+export type BankState = { error?: string; ok?: string; rows?: BankRow[]; open?: BankOpen[]; home?: string } | undefined;
 
 /** Step one: read the statement and say which invoice each payment looks like. Nothing is recorded here. */
 export async function readBankStatement(_: BankState, fd: FormData): Promise<BankState> {
@@ -248,17 +303,21 @@ export async function readBankStatement(_: BankState, fd: FormData): Promise<Ban
   const { lines, problem } = readStatement(Buffer.from(await f.arrayBuffer()).toString("utf8"));
   if (problem) return { error: problem };
   if (!lines.length) return { error: "No money came in on that statement." };
-  const open = await openInvoices(), home = (await getSettings()).currency;
+  const open = await openInvoices(), home = (await getSettings()).currency, rates = await keptRates();
+  const rateOf = (c: string) => rateOn(rates, c, home)?.rate ?? null;
   const already = new Set((await db.select({ m: t.payments.method }).from(t.payments).where(sql`${t.payments.method} like 'Bank %'`)).map((p) => p.m));
   // each invoice is offered to one payment only, so two payments cannot both be filed against it
   const taken = new Set<string>();
   const rows: BankRow[] = lines.map((l) => {
     if (already.has(`Bank ${l.key}`)) return { ...l, done: true, invoiceId: "", sure: false, why: "already recorded" };
-    const m = matchPayment(l, open.filter((o) => !taken.has(o.id)), home);
+    const m = matchPayment(l, open.filter((o) => !taken.has(o.id)), home, rateOf);
     if (m) taken.add(m.invoice.id);
     return { ...l, done: false, invoiceId: m?.invoice.id ?? "", sure: !!m?.sure, why: m?.why ?? "no invoice number or matching name and amount" };
   });
-  return { rows, open: open.map((o) => ({ id: o.id, label: `${o.number} · ${o.client} · ${money(o.balance, o.currency)} owed` })) };
+  return { rows, home, open: open.map((o) => {
+    const rate = rateOf(o.currency) ?? 0;
+    return { id: o.id, currency: o.currency, balance: o.balance, rate, label: `${o.number} · ${o.client} · ${money(o.balance, o.currency)} owed${o.currency !== home && rate ? ` (about ${money(o.balance * rate, home)})` : ""}` };
+  }) };
 }
 
 /** Step two: record the payments a person ticked. Each is checked again here, and a bank line can only ever be recorded once. */
@@ -266,20 +325,24 @@ export async function recordBankPayments(_: BankState, fd: FormData): Promise<Ba
   const user = await requireUser("finance");
   const picked = fd.getAll("pick").map(String);
   if (!picked.length) return { error: "Tick at least one payment to record." };
-  const open = await openInvoices();
+  const open = await openInvoices(), home = (await getSettings()).currency;
   const done: string[] = [], refused: string[] = [];
   for (const n of picked) {
     const key = String(fd.get(`key_${n}`) ?? ""), invoiceId = String(fd.get(`inv_${n}`) ?? ""), amount = Number(fd.get(`amount_${n}`)), when = bankDate(String(fd.get(`date_${n}`) ?? ""));
     const inv = open.find((o) => o.id === invoiceId);
-    if (!key || !inv || !(amount > 0)) { refused.push(`${money(amount || 0, "GBP")}: no open invoice chosen`); continue; }
+    if (!key || !inv || !(amount > 0)) { refused.push(`${money(amount || 0, home)}: no open invoice chosen`); continue; }
     const tag = `Bank ${key}`;
     const [dup] = await db.select({ id: t.payments.id }).from(t.payments).where(eq(t.payments.method, tag));
     if (dup) { refused.push(`${inv.number}: that bank line is already recorded`); continue; }
-    if (amount > inv.balance + 0.005) { refused.push(`${inv.number}: ${money(amount, inv.currency)} is more than the ${money(inv.balance, inv.currency)} owed, so it was not filed. Record it by hand on the invoice if it is right`); continue; }
-    await db.insert(t.payments).values({ invoiceId, amount, method: tag, paidAt: when ?? new Date() });
-    inv.balance -= amount;
+    // the statement is in home money. Against an invoice in another currency a person says how much of it the payment settles
+    const other = inv.currency !== home;
+    const settled = other ? Math.round(Number(fd.get(`settles_${n}`)) * 100) / 100 : amount;
+    if (other && !(settled > 0)) { refused.push(`${inv.number}: say how much of the ${inv.currency} invoice the ${money(amount, home)} settles`); continue; }
+    if (settled > inv.balance + 0.005) { refused.push(`${inv.number}: ${money(settled, inv.currency)} is more than the ${money(inv.balance, inv.currency)} owed, so it was not filed. Record it by hand on the invoice if it is right`); continue; }
+    await db.insert(t.payments).values({ invoiceId, amount: settled, method: tag, paidAt: when ?? new Date(), homeAmount: other ? amount : null });
+    inv.balance -= settled;
     await db.update(t.invoices).set({ status: inv.balance <= 0.005 ? "paid" : "part_paid" }).where(eq(t.invoices.id, invoiceId));
-    done.push(`${inv.number} ${inv.client}: ${money(amount, inv.currency)}${inv.balance <= 0.005 ? ", paid in full" : `, ${money(inv.balance, inv.currency)} still owed`}`);
+    done.push(`${inv.number} ${inv.client}: ${money(settled, inv.currency)}${other ? ` (${money(amount, home)} arrived)` : ""}${inv.balance <= 0.005 ? ", paid in full" : `, ${money(inv.balance, inv.currency)} still owed`}`);
   }
   if (done.length) {
     await logActivity({ userId: user.id, action: "create", entity: "payment", summary: `${user.name} recorded ${done.length} bank ${done.length === 1 ? "payment" : "payments"} from a statement`, meta: { payments: done } });
