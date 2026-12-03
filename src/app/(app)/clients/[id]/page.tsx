@@ -1,7 +1,8 @@
 import Link from "next/link";
+import { addClientFile, changeClientFile } from "@/actions/finance";
 import { notFound } from "next/navigation";
 import { desc, eq, sql } from "drizzle-orm";
-import { Trash2, Plus } from "lucide-react";
+import { Trash2, Plus, Paperclip } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { canOpen } from "@/lib/permissions";
@@ -22,6 +23,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     i: t.invoices,
     total: sql<number>`coalesce((select sum(quantity*unit_price) from invoice_items where invoice_id = "invoices"."id"),0)::float`,
   }).from(t.invoices).where(eq(t.invoices.clientId, id)).orderBy(desc(t.invoices.issueDate)) : [];
+  const files = await db.select({ id: t.clientFiles.id, name: t.clientFiles.name, size: t.clientFiles.size, withInvoices: t.clientFiles.withInvoices, createdAt: t.clientFiles.createdAt }).from(t.clientFiles).where(eq(t.clientFiles.clientId, id)).orderBy(desc(t.clientFiles.createdAt));
   return (
     <>
       <PageHead eyebrow="Client" title={c.name} sub={c.company ?? undefined}>
@@ -33,6 +35,25 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       <div className="grid g2">
         <div className="card"><div className="card-head"><span className="h2">Details</span></div><ClientForm c={c} /></div>
         <div className="stack">
+          <div className="card">
+            <div className="card-head"><span className="h2">Files</span></div>
+            <p className="faint" style={{ marginTop: 0, fontSize: 12.5 }}>Keep this client&apos;s agreement and other papers here. A file marked to go with invoices is attached to every invoice email to them.</p>
+            {files.map((f) => (
+              <div key={f.id} className="row between" style={{ padding: "8px 0", borderTop: "1px solid var(--line)" }}>
+                <div style={{ minWidth: 0 }}><a href={`/api/client-file/${f.id}`}><b>{f.name}</b></a><div className="faint" style={{ fontSize: 12 }}>{Math.ceil(f.size / 1024)} KB{f.withInvoices ? " · goes with every invoice" : ""}</div></div>
+                <div className="row" style={{ gap: 4 }}>
+                  <form action={changeClientFile}><input type="hidden" name="id" value={f.id} /><button className="btn sm" title={f.withInvoices ? "Stop attaching it to invoice emails" : "Attach it to every invoice email to this client"}><Paperclip /> {f.withInvoices ? "Stop sending" : "Send with invoices"}</button></form>
+                  <form action={changeClientFile}><input type="hidden" name="id" value={f.id} /><input type="hidden" name="delete" value="1" /><button className="icon-btn" title="Remove this file"><Trash2 /></button></form>
+                </div>
+              </div>
+            ))}
+            <form action={addClientFile} className="row wrap" style={{ marginTop: 10 }}>
+              <input type="hidden" name="clientId" value={c.id} />
+              <input type="file" name="file" accept=".pdf,.docx,.png,.jpg,.jpeg" required />
+              <label className="check"><input type="checkbox" name="withInvoices" /> Send with invoices</label>
+              <button className="btn sm primary"><Plus /> Add file</button>
+            </form>
+          </div>
           {canOpen(user, "projects") && (
             <div className="card">
               <div className="card-head"><span className="h2">Projects</span><Link className="btn sm" href={`/projects/new?clientId=${c.id}`}><Plus /> Project</Link></div>

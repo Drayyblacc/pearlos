@@ -143,6 +143,22 @@ export const payments = pgTable("payments", {
   paidAt: timestamp("paid_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+/**
+ * Files kept against a client, such as their agreement. One marked withInvoices is attached to every invoice
+ * email to that client. The file itself is held as text so it travels with every backup.
+ */
+export const clientFiles = pgTable("client_files", {
+  id: id(),
+  clientId: text("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  size: integer("size").notNull(),
+  data: text("data").notNull(), // base64
+  withInvoices: boolean("with_invoices").default(false).notNull(),
+  uploadedBy: text("uploaded_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: created(),
+});
+
 export const expenses = pgTable("expenses", {
   id: id(),
   description: text("description").notNull(),
@@ -344,7 +360,12 @@ export const plans = pgTable("plans", {
   quantity: doublePrecision("quantity").default(1).notNull(),
   currency: text("currency").default("GBP").notNull(),
   interval: text("interval").default("monthly").notNull(), // monthly, yearly
+  // the first day of the next period to be billed
   nextDate: timestamp("next_date", { withTimezone: true }).notNull(),
+  // the day of the month each period starts on; 31 means the last day of whatever month it is
+  anchorDay: integer("anchor_day"),
+  // how many days before the period starts its invoice is raised, for work billed in advance
+  leadDays: integer("lead_days").default(0).notNull(),
   dueDays: integer("due_days").default(14).notNull(),
   active: boolean("active").default(true).notNull(),
   createdAt: created(),

@@ -42,9 +42,14 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
   await db.update(t.queueItems).set(d).where(eq(t.queueItems.id, item.id));
   try {
     // an invoice or reminder goes out with the invoice itself attached, made the same way as the download
-    const attachments = item.invoiceId && (item.source === "invoice" || item.source === "reminder") && pdfEngine()
-      ? await invoicePdf(item.invoiceId).then((f) => [{ filename: f.name, content: f.file }]) : undefined;
-    await sendMail(acc, { to: d.draftTo, cc: d.draftCc ?? undefined, subject: d.draftSubject ?? "", text: d.draftBody, attachments, inReplyTo: item.inReplyTo ?? undefined, references: item.references ?? undefined });
+    const attachments: { filename: string; content: Buffer }[] = item.invoiceId && (item.source === "invoice" || item.source === "reminder") && pdfEngine()
+      ? await invoicePdf(item.invoiceId).then((f) => [{ filename: f.name, content: f.file }]) : [];
+    // and with whatever is kept on the client to go with every invoice, such as their agreement
+    if (item.invoiceId && item.source === "invoice") {
+      const [inv] = await db.select({ clientId: t.invoices.clientId }).from(t.invoices).where(eq(t.invoices.id, item.invoiceId));
+      if (inv?.clientId) for (const f of await db.select().from(t.clientFiles).where(and(eq(t.clientFiles.clientId, inv.clientId), eq(t.clientFiles.withInvoices, true)))) attachments.push({ filename: f.name, content: Buffer.from(f.data, "base64") });
+    }
+    await sendMail(acc, { to: d.draftTo, cc: d.draftCc ?? undefined, subject: d.draftSubject ?? "", text: d.draftBody, attachments: attachments.length ? attachments : undefined, inReplyTo: item.inReplyTo ?? undefined, references: item.references ?? undefined });
   } catch (e) {
     await db.update(t.queueItems).set({ error: `Send failed: ${(e as Error).message}` }).where(eq(t.queueItems.id, item.id));
     return { error: `Send failed: ${(e as Error).message}` };

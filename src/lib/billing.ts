@@ -1,5 +1,5 @@
 import "server-only";
-import { and, desc, eq, gt, inArray, isNotNull, like, lte } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, like, lte, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { getSettings } from "./settings";
 import { loadInvoice } from "./invoice";
@@ -7,7 +7,7 @@ import { logActivity } from "./log";
 import { createPaymentLink, deactivateLink, paidThroughLink, stripeConfigured } from "./stripe";
 import { notify } from "./notify";
 import { money, date } from "./format";
-import { bankText, nextNumber, periodText } from "./invoicefmt";
+import { anchorOf, bankText, nextNumber, nextPeriod, periodText } from "./invoicefmt";
 import { pdfEngine } from "./pdf";
 
 export async function nextInvoiceNumber(kind: "invoice" | "quote") {
@@ -58,7 +58,8 @@ export async function draftInvoiceEmail(invoiceId: string, kind: "invoice" | "re
 
 /** Monthly and yearly plans that are due become invoices, and their emails wait for approval. */
 export async function runPlans() {
-  const due = await db.select().from(t.plans).where(and(eq(t.plans.active, true), lte(t.plans.nextDate, new Date())));
+  // a plan billed in advance is raised its lead days before the period starts
+  const due = await db.select().from(t.plans).where(and(eq(t.plans.active, true), sql`${t.plans.nextDate} - make_interval(days => ${t.plans.leadDays}) <= now()`));
   const s = await getSettings();
   const made: string[] = [];
   for (const p of due) {
@@ -74,9 +75,8 @@ export async function runPlans() {
     // a first line is the heading and anything after it the smaller line beneath
     const [head, ...rest] = p.description.split(/\r?\n/);
     await db.insert(t.invoiceItems).values({ invoiceId: inv.id, description: head, detail: rest.join(" ").trim() || null, period: periodText(new Date(p.nextDate), p.interval === "yearly" ? "yearly" : "monthly"), quantity: p.quantity, unitPrice: p.amount });
-    const next = new Date(p.nextDate);
-    if (p.interval === "yearly") next.setFullYear(next.getFullYear() + 1); else next.setMonth(next.getMonth() + 1);
-    await db.update(t.plans).set({ nextDate: next }).where(eq(t.plans.id, p.id));
+    const anchorDay = p.anchorDay ?? anchorOf(new Date(p.nextDate));
+    await db.update(t.plans).set({ nextDate: nextPeriod(new Date(p.nextDate), p.interval === "yearly" ? "yearly" : "monthly", anchorDay), anchorDay }).where(eq(t.plans.id, p.id));
     await draftInvoiceEmail(inv.id, "invoice");
     await logActivity({ actorType: "SYSTEM", action: "create", entity: "invoice", entityId: inv.id, summary: `Plan "${p.description}" raised ${number} for ${client?.name ?? "a client"}` });
     made.push(`${number} ${client?.name ?? ""} ${money(p.amount * p.quantity, p.currency)}`);

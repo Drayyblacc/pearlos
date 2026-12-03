@@ -246,3 +246,13 @@ On an invoice, each line has a heading printed in bold, an optional smaller line
 ## Forgotten passwords
 
 The sign in page has a Forgot your password link. It emails a link that works once and for 30 minutes, sent from the mailbox chosen for alerts in Settings (otherwise the first business mailbox). The page answers the same way whether or not the address has an account. Setting a new password signs that person out everywhere and leaves two step sign in switched on. With no mailbox connected the link cannot be sent, and the reset tool on the server is the way in: `node scripts/reset-password.mjs you@example.com`.
+
+## Billing that runs itself
+
+**Plans.** Finance lists every repeat service. Each plan raises its own invoice in the house design when its date comes and the email waits in Approvals. A plan can be invoiced a set number of days before its period starts, for work billed in advance. A plan that starts on the last day of a month stays at month end. Load many moves existing clients in at once from rows copied out of a spreadsheet: it shows what would be made first, creates clients that are missing, and leaves out any row whose period has already started.
+
+**Files that go with invoices.** A client's page keeps their agreement and other papers. A file marked Send with invoices is attached to every invoice email to that client, alongside the invoice PDF.
+
+**Money in.** Finance, Match a bank statement: export the account's transactions as CSV from the bank and upload the file. Each payment is matched to an open invoice by the invoice number in its reference. A match is ticked only when the number is quoted and the amount is exactly what is owed; anything else is offered for a person to check. A bank line can never be recorded twice, so the same statement can be uploaded again. Card payments through Stripe are picked up on their own.
+
+**Who owes what.** Finance lists what each client owes, in the currency of the invoice. The headline figures count the home currency only, so rand is never added to pounds.

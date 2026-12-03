@@ -1,10 +1,10 @@
 import Link from "next/link";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { Plus, Trash2, Wallet, AlertTriangle, FileText, TrendingDown, Lock } from "lucide-react";
+import { Plus, Trash2, Wallet, AlertTriangle, FileText, TrendingDown, Lock, Landmark, Upload, ListPlus } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
-import { financeSummary } from "@/lib/finance";
+import { financeSummary, owedByClient } from "@/lib/finance";
 import { PageHead, Status } from "@/components/ui";
 import { Bars } from "@/components/Visuals";
 import { date, money } from "@/lib/format";
@@ -26,7 +26,11 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
   const expenses = await db.select().from(t.expenses).where(eq(t.expenses.personal, false)).orderBy(desc(t.expenses.spentAt)).limit(30);
   const mine = await db.select().from(t.expenses).where(and(eq(t.expenses.personal, true), eq(t.expenses.userId, user.id))).orderBy(desc(t.expenses.spentAt)).limit(50);
   const plans = await db.select({ p: t.plans, client: t.clients.name }).from(t.plans).leftJoin(t.clients, eq(t.clients.id, t.plans.clientId)).orderBy(t.plans.nextDate);
-  const monthlyValue = plans.filter((x) => x.p.active).reduce((a, x) => a + (x.p.interval === "yearly" ? x.p.amount * x.p.quantity / 12 : x.p.amount * x.p.quantity), 0);
+  // what the plans bring in a month, each currency counted apart
+  const perCurrency = new Map<string, number>();
+  for (const x of plans.filter((y) => y.p.active)) perCurrency.set(x.p.currency, (perCurrency.get(x.p.currency) ?? 0) + (x.p.interval === "yearly" ? x.p.amount * x.p.quantity / 12 : x.p.amount * x.p.quantity));
+  const planValue = [...perCurrency].map(([c, v]) => money(v, c)).join(" and ") || money(0, s.currency);
+  const owed = await owedByClient();
   const clientsList = await clientOptions();
   const mineMonth = mine.filter((e) => e.spentAt.getMonth() === new Date().getMonth() && e.spentAt.getFullYear() === new Date().getFullYear()).reduce((a, e) => a + e.amount, 0);
 
@@ -45,6 +49,21 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
       <div className="grid g2" style={{ marginBottom: 16 }}>
         <div className="card"><div className="card-head"><span className="h2">Income by month</span></div><Bars data={fin.months.map((m) => ({ label: m.label, value: m.income }))} /></div>
         <div className="card"><div className="card-head"><span className="h2">Expenses by month</span></div><Bars data={fin.months.map((m) => ({ label: m.label, value: m.expenses }))} /></div>
+      </div>
+
+      <div className="card" style={{ marginBottom: 16 }}>
+        <div className="card-head"><span className="card-title"><Landmark /> Who owes what</span><Link className="btn sm primary" href="/finance/bank"><Upload /> Match a bank statement</Link></div>
+        <p className="faint" style={{ marginTop: 0, fontSize: 12.5 }}>The four figures above count {s.currency} invoices only. Other currencies are listed here in their own money and never added in.</p>
+        <table className="table"><tbody>
+          {owed.length === 0 && <tr><td className="empty">Nobody owes anything.</td></tr>}
+          {owed.map((o) => (
+            <tr key={o.client + o.currency}>
+              <td><b>{o.client}</b><div className="faint" style={{ fontSize: 12 }}>{o.invoices} {o.invoices === 1 ? "invoice" : "invoices"}{o.oldest ? `, oldest due ${date(o.oldest)}` : ""}</div></td>
+              <td className="num">{money(o.owed, o.currency)}</td>
+              <td className="num" style={{ color: o.overdue ? "var(--red)" : undefined }}>{o.overdue ? `${money(o.overdue, o.currency)} overdue` : "not due yet"}</td>
+            </tr>
+          ))}
+        </tbody></table>
       </div>
 
       <div className="card flat" style={{ padding: 6, marginBottom: 16 }}>
@@ -71,7 +90,7 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
       </div>
 
       <div className="card" style={{ marginBottom: 16 }}>
-        <div className="card-head"><span className="card-title"><Repeat /> Monthly and yearly plans</span><span className="muted">worth {money(monthlyValue, s.currency)} a month</span></div>
+        <div className="card-head"><span className="card-title"><Repeat /> Monthly and yearly plans</span><span className="row" style={{ gap: 10 }}><span className="muted">worth {planValue} a month</span><Link className="btn sm" href="/finance/plans"><ListPlus /> Load many</Link></span></div>
         <p className="faint" style={{ marginTop: 0 }}>Hosting, care plans, VoIP and other repeat services. On the due date an invoice is raised and its email waits in Approvals.</p>
         <form action={savePlan} className="row wrap" style={{ marginBottom: 14 }}>
           <select className="select" name="clientId" required style={{ flex: "1 1 160px" }}><option value="">Client</option>{clientsList.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select>
@@ -79,7 +98,8 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
           <input className="input" name="amount" type="number" step="0.01" placeholder="Price" required style={{ flex: "0 1 100px" }} />
           <select className="select" name="currency" defaultValue={s.currency} style={{ flex: "0 1 90px" }}>{["GBP", "USD", "EUR", "ZAR"].map((c) => <option key={c}>{c}</option>)}</select>
           <select className="select" name="interval" style={{ flex: "0 1 110px" }}><option value="monthly">Monthly</option><option value="yearly">Yearly</option></select>
-          <input className="input" name="nextDate" type="date" title="First invoice date" required style={{ flex: "0 1 150px" }} />
+          <input className="input" name="nextDate" type="date" title="First day of the next period to bill. Pick the last day of a month for month end billing" required style={{ flex: "0 1 150px" }} />
+          <input className="input" name="leadDays" type="number" min={0} max={60} placeholder="Days ahead" title="Raise the invoice this many days before the period starts. Leave empty to raise it on the day" style={{ flex: "0 1 110px" }} />
           <button className="btn primary"><Plus /> Add plan</button>
         </form>
         <table className="table"><tbody>
@@ -88,7 +108,7 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
             <tr key={p.id} style={{ opacity: p.active ? 1 : 0.5 }}>
               <td><b>{client}</b><div className="faint" style={{ fontSize: 12 }}>{p.description}</div></td>
               <td className="num">{money(p.amount * p.quantity, p.currency)} <span className="faint">/{p.interval === "yearly" ? "year" : "month"}</span></td>
-              <td className="muted">next {date(p.nextDate)}</td>
+              <td className="muted">next period {date(p.nextDate)}{p.leadDays > 0 && <span className="faint"> · invoiced {p.leadDays} days before</span>}{p.anchorDay === 31 && <span className="faint"> · month end</span>}</td>
               <td style={{ width: 90 }}><div className="row" style={{ gap: 4 }}>
                 <Act action={togglePlan} fields={{ id: p.id }} className="icon-btn" title={p.active ? "Pause" : "Resume"}>{p.active ? <Pause /> : <PlayCircle />}</Act>
                 <Act action={togglePlan} fields={{ id: p.id, delete: "1" }} className="icon-btn" title="Delete plan"><Trash2 /></Act></div></td>
