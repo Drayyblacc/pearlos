@@ -36,6 +36,19 @@ export const users = pgTable("users", {
   updatedAt: updated(),
 });
 
+/**
+ * One row per password reset link sent. Only a fingerprint of the link is kept, so reading this table
+ * does not give anyone a working link.
+ */
+export const passwordResets = pgTable("password_resets", {
+  id: id(),
+  userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  tokenHash: text("token_hash").notNull().unique(),
+  createdAt: created(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+});
+
 export const sessions = pgTable("sessions", {
   id: id(),
   userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),

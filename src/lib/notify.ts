@@ -33,7 +33,7 @@ async function whatsapp(text: string) {
 }
 
 /** The mailbox alerts are sent from: the one chosen in Settings, otherwise the first business mailbox, otherwise the owner's first mailbox. */
-async function alertSender() {
+export async function alertSender() {
   const s = await getSettings();
   const all = await db.select().from(t.mailAccounts);
   const chosen = all.find((a) => a.id === s.alerts.emailFromAccountId);
