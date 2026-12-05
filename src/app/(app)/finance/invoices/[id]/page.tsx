@@ -10,6 +10,7 @@ import { setInvoiceStatus, recordPayment, deleteInvoice, convertQuote, queueInvo
 import { getSettings } from "@/lib/settings";
 import { keptRates } from "@/lib/rates";
 import { rateOn } from "@/lib/fx";
+import { lateFigures } from "@/lib/billing";
 import { PaymentLinkButton } from "@/components/BillingBits";
 import { Send } from "lucide-react";
 import { Act } from "@/components/Act";
@@ -25,6 +26,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const home = (await getSettings()).currency, other = cur !== home;
   const rates = other ? await keptRates() : [];
   const today = other ? rateOn(rates, cur, home) : null;
+  const late = await lateFigures(inv);
   return (
     <>
       <PageHead eyebrow={i.kind === "quote" ? "Quote" : "Invoice"} title={i.number} sub={inv.client?.name}>
@@ -72,6 +74,13 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
                   <Act action={queueInvoiceEmail} fields={{ id: i.id, kind: "reminder" }} className="btn sm" disabled={!inv.client?.email}><Send /> Draft reminder</Act>
                 </div>
                 <span className="faint" style={{ fontSize: 12 }}>{inv.client?.email ? "Drafts go to Approvals; nothing is sent until you approve." : "Add an email address to the client to email this invoice."}</span>
+                {late && (
+                  <div style={{ borderTop: "1px solid var(--line)", paddingTop: 10 }}>
+                    <div className="row between"><b>Late by {late.days} {late.days === 1 ? "day" : "days"}</b><span style={{ color: "var(--red)" }}>{money(late.total, cur)} can be added by law</span></div>
+                    <div className="faint" style={{ fontSize: 12.5, marginTop: 4 }}>Statutory interest {money(late.interest, cur)} ({late.periods.map((p) => `${p.days} days at ${p.rate}%`).join(", ")}) plus a fixed {money(late.fixed, cur)} for recovery costs. Business debts only, and not if your agreement with this client sets its own interest rate.{late.missing.length > 0 && ` No base rate is entered for the half year starting ${late.missing.join(" and ")}, so the last known rate was used. Add it in Settings.`}</div>
+                    <Act action={queueInvoiceEmail} fields={{ id: i.id, kind: "reminder", late: "1" }} className="btn sm" disabled={!inv.client?.email} style={{ marginTop: 8 }}><Send /> Draft final reminder with these figures</Act>
+                  </div>
+                )}
               </div>
             </div>
           )}

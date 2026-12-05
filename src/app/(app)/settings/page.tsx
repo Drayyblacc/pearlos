@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import { DEFAULT_BASE_RATES, baseRatesText } from "@/lib/latepay";
 import { getSettings } from "@/lib/settings";
 import { saveSettingsAction } from "@/actions/settings";
 import { ollamaModels } from "@/lib/ai/providers";
@@ -36,6 +37,7 @@ export default async function SettingsPage() {
     { id: "whatsapp", title: "WhatsApp alerts (Twilio)", note: "Twilio sends the WhatsApp messages. In testing, join the Twilio sandbox from your phone first.", fields: [f("TWILIO_ACCOUNT_SID", false), f("TWILIO_AUTH_TOKEN"), f("TWILIO_WHATSAPP_FROM", false), f("WHATSAPP_TO", false)] },
     { id: "stripe", title: "Stripe payments", note: "Card payment links on invoices; payments are recorded automatically. Use an sk_test key first to try it safely.", fields: [f("STRIPE_SECRET_KEY")] },
     { id: "leads", title: "Website leads (Supabase)", note: "Reads enquiries from your website form's leads table so the inbox agent can answer them.", fields: [f("SUPABASE_URL", false), f("SUPABASE_SERVICE_KEY")] },
+    { id: "clientapp", title: "Client app", note: "Joins Pearl OS to the client app through its signed door. Pearl OS always calls the app; the app never calls Pearl OS. Used for agreements clients sign in the app. Create the secret yourself and type the same value in both places.", fields: [f("PEARL_DOOR_URL", false), f("PEARL_DOOR_SECRET")] },
     { id: "web", title: "Web search", note: "Lets the assistant search the web and read pages. Any one key works: Brave first, then Tavily, then Firecrawl.", fields: [f("BRAVE_API_KEY"), f("TAVILY_API_KEY")] },
     { id: "firecrawl", title: "Firecrawl", note: "Reads websites that block simple readers or need JavaScript, lists every page on a site, and can search the web. Used when a normal read fails or comes back thin, so credits are only spent when needed.", fields: [f("FIRECRAWL_API_KEY"), f("FIRECRAWL_URL", false)] },
     { id: "privacy", title: "Breach checking", note: "All optional. The free sources already tell you which breaches you are in. A LeakCheck key is the only way to see the actual leaked values rather than just the kinds, and a Have I Been Pwned key lifts the hourly limit and adds the most trustworthy descriptions. Nothing here is needed to use the Privacy page.", fields: [f("LEAKCHECK_API_KEY"), f("HIBP_API_KEY")] },
@@ -98,6 +100,7 @@ export default async function SettingsPage() {
             <Field label="Accounts phone, with hours if you like"><input className="input" name="accounts_phone" defaultValue={s.company.accounts.phone} placeholder="+44 20 0000 0000, business hours" /></Field>
             <Field label="Client area address"><input className="input" name="accounts_area" defaultValue={s.company.accounts.clientArea} /></Field>
             <Field label="Statement printed in bold under the notes of each new invoice. It can be changed or removed on any one invoice" full><textarea className="textarea" name="invoice_terms" defaultValue={s.company.invoiceTerms} /></Field>
+            <Field label="Bank of England base rate for each half year, one per line, such as 2027-01-01 4. Used for statutory late payment interest. The rate in force on 31 December covers January to June, and the rate on 30 June covers July to December" full><textarea className="textarea" name="base_rates" defaultValue={baseRatesText(s.latePayment?.rates ?? DEFAULT_BASE_RATES)} style={{ fontFamily: "ui-monospace, monospace", minHeight: 96 }} /></Field>
           </div>
         </div>
         <div className="card">

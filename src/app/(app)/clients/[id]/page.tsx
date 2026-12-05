@@ -1,5 +1,7 @@
 import Link from "next/link";
 import { addClientFile, changeClientFile } from "@/actions/finance";
+import { AgreementsCard } from "@/components/AgreementBits";
+import { doorConfigured } from "@/lib/door";
 import { notFound } from "next/navigation";
 import { desc, eq, sql } from "drizzle-orm";
 import { Trash2, Plus, Paperclip } from "lucide-react";
@@ -23,6 +25,10 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     i: t.invoices,
     total: sql<number>`coalesce((select sum(quantity*unit_price) from invoice_items where invoice_id = "invoices"."id"),0)::float`,
   }).from(t.invoices).where(eq(t.invoices.clientId, id)).orderBy(desc(t.invoices.issueDate)) : [];
+  const agreementRows = (await db.select({ id: t.agreements.id, title: t.agreements.title, status: t.agreements.status, signerEmail: t.agreements.signerEmail, linkUrl: t.agreements.linkUrl, lastError: t.agreements.lastError, offeredAt: t.agreements.offeredAt, signedAt: t.agreements.signedAt, evidence: t.agreements.evidence, copySentAt: t.agreements.copySentAt, filedAt: t.agreements.filedAt, hasSigned: sql<boolean>`${t.agreements.signedPdf} is not null` })
+    .from(t.agreements).where(eq(t.agreements.clientId, id)).orderBy(desc(t.agreements.createdAt)))
+    .map((a) => ({ id: a.id, title: a.title, status: a.status, signerEmail: a.signerEmail, linkUrl: a.linkUrl, lastError: a.lastError, offeredAt: a.offeredAt?.toISOString() ?? null, signedAt: a.signedAt?.toISOString() ?? null, signedBy: a.evidence?.typedName ?? null, method: a.evidence?.method ?? null, copySent: !!a.copySentAt, filed: !!a.filedAt, hasSigned: a.hasSigned }));
+  const connected = await doorConfigured();
   const files = await db.select({ id: t.clientFiles.id, name: t.clientFiles.name, size: t.clientFiles.size, withInvoices: t.clientFiles.withInvoices, createdAt: t.clientFiles.createdAt }).from(t.clientFiles).where(eq(t.clientFiles.clientId, id)).orderBy(desc(t.clientFiles.createdAt));
   return (
     <>
@@ -54,6 +60,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
               <button className="btn sm primary"><Plus /> Add file</button>
             </form>
           </div>
+          <AgreementsCard clientId={c.id} rows={agreementRows} connected={connected} />
           {canOpen(user, "projects") && (
             <div className="card">
               <div className="card-head"><span className="h2">Projects</span><Link className="btn sm" href={`/projects/new?clientId=${c.id}`}><Plus /> Project</Link></div>

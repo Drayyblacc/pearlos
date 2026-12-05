@@ -23,6 +23,8 @@ export const SECRET_FIELDS = {
   STRIPE_SECRET_KEY: { label: "Stripe secret key", group: "stripe", hint: "dashboard.stripe.com, Developers, API keys (sk_live or sk_test)" },
   SUPABASE_URL: { label: "Supabase project address", group: "leads", hint: "e.g. https://xxxx.supabase.co" },
   SUPABASE_SERVICE_KEY: { label: "Supabase secret key", group: "leads", hint: "Project settings, API keys, secret key (reads the leads table)" },
+  PEARL_DOOR_URL: { label: "Client app door address", group: "clientapp", hint: "The address of the pearl function, e.g. https://xxxx.supabase.co/functions/v1/pearl" },
+  PEARL_DOOR_SECRET: { label: "Door secret", group: "clientapp", hint: "The same long random value you set as PEARL_DOOR_SECRET on the function. At least 32 characters" },
   TWENTYI_API_KEY: { label: "20i general API key", group: "twentyi", hint: "20i reseller panel, Reseller API" },
   BRAVE_API_KEY: { label: "Brave Search API key", group: "web", hint: "api-dashboard.search.brave.com (free tier)" },
   TAVILY_API_KEY: { label: "Tavily API key", group: "web", hint: "tavily.com (free tier); used if no Brave key" },
@@ -32,7 +34,7 @@ export const SECRET_FIELDS = {
   HIBP_API_KEY: { label: "Have I Been Pwned API key", group: "privacy", hint: "Optional. haveibeenpwned.com/API/Key, about £3.50 a month. Without it the free breach sources are used, which are slower and give less detail" },
 } as const;
 export type SecretName = keyof typeof SECRET_FIELDS;
-const PLAIN: SecretName[] = ["ANTHROPIC_WORKSPACE_ID", "OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL", "FIRECRAWL_URL"]; // not sensitive, may be shown in full
+const PLAIN: SecretName[] = ["ANTHROPIC_WORKSPACE_ID", "OLLAMA_URL", "FISH_AUDIO_VOICE_ID", "TELEGRAM_CHAT_ID", "TWILIO_WHATSAPP_FROM", "WHATSAPP_TO", "SUPABASE_URL", "FIRECRAWL_URL", "PEARL_DOOR_URL"]; // not sensitive, may be shown in full
 
 let cache: { at: number; values: Partial<Record<SecretName, string>> } | null = null;
 

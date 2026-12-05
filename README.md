@@ -268,3 +268,23 @@ A client can be billed in pounds, rand, dollars or euros. The invoice and its PD
 **Bank statements.** The statement is in your home currency. A payment quoting the number of an invoice in another currency is matched when the amount is within five in a hundred of the balance at the kept rate, to allow for bank fees and a moved rate. The page shows how much of the invoice it settles, which you can change before recording. The home money that arrived is stored with the payment.
 
 An invoice in a currency with no kept rate is left out of the figures, and the Finance page names the currency so it is never silently missing.
+
+## Late payment figures
+
+An overdue invoice in pounds shows what UK law lets you add to a business debt: statutory interest at 8 percentage points above the Bank of England base rate, plus a fixed sum of 40, 70 or 100 pounds depending on the size of the debt. The invoice page shows the figures to date and has a button, Draft final reminder with these figures, which puts a firm reminder in Approvals. Nothing is sent until it is approved, and the automatic weekly chase stays polite and never mentions them.
+
+The base rate is fixed for six months at a time: the rate in force on 31 December covers January to June, and the rate on 30 June covers July to December. Settings, Invoices has a box with one line per half year. Add a line each January and July. If a half year is missing, the last known rate is used and the invoice page says so.
+
+The figures apply to business customers only, and not where your agreement with the client sets its own interest rate. Interest is worked out on what is still owed, so it is never more than is due.
+
+## Agreements and the client app
+
+Pearl OS is for staff only. Clients use the client app, and the two are joined by a signed door: Pearl OS calls the app, and the app never calls Pearl OS. The contract for that door is in `docs/client_app_door.md`. Settings, Connections, Client app takes the door's address and its secret, which you create yourself and type in both places.
+
+On a client's page, Agreements holds the PDFs they are asked to sign.
+
+1. Add the PDF as a draft. Nothing is sent.
+2. Offer for signing. The client is joined to their record in the app (an existing one with the same name is linked, a new one is created only when there is none), the agreement becomes available in the app, and an email asking them to sign waits in Approvals. A one time link is kept for someone with no login.
+3. Every five minutes Pearl OS asks the app whether it has been signed. When it has, Pearl OS checks the signature is for the exact file it offered, builds the signed copy (the original pages plus one page recording who signed, when, how and from where), emails it to the signer, files it in their Documents in the app, and keeps it in the client's files here. That email is the one message that goes out without approval, because it only confirms what the client just did.
+
+If the app cannot be reached, nothing is lost: each step is tried again on the next run and is never done twice. Record a signed copy is for an agreement that came back by email or on paper.

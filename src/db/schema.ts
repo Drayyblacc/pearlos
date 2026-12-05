@@ -68,7 +68,38 @@ export const clients = pgTable("clients", {
   address: text("address"),
   status: text("status").default("active").notNull(), // lead, active, past
   notes: text("notes"),
+  // this client's record in the client app, once the two are joined
+  appId: text("app_id"),
   ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/**
+ * An agreement a client is asked to sign. Pearl OS keeps the exact file offered and its fingerprint, the record of
+ * who signed and when, and the signed copy it builds from the two. Signing itself happens in the client app.
+ */
+export const agreements = pgTable("agreements", {
+  id: id(),
+  clientId: text("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  summary: text("summary"),
+  status: text("status").default("draft").notNull(), // draft, offered, signed, withdrawn
+  fileName: text("file_name").notNull(),
+  pdf: text("pdf").notNull(), // base64 of the exact file offered
+  sha256: text("sha256").notNull(),
+  signerEmail: text("signer_email"), // when set, only this person may sign
+  remoteId: text("remote_id"), // the agreement's id in the client app
+  linkUrl: text("link_url"), // one time signing link for someone with no login
+  offeredAt: timestamp("offered_at", { withTimezone: true }),
+  signedAt: timestamp("signed_at", { withTimezone: true }),
+  // who signed, how, when and from where, as the client app recorded it
+  evidence: jsonb("evidence").$type<{ typedName: string; signerEmail: string; method: string; signedAt: string; ip?: string; userAgent?: string; documentSha256?: string }>(),
+  signedPdf: text("signed_pdf"), // base64 of the signed copy
+  copySentAt: timestamp("copy_sent_at", { withTimezone: true }), // signed copy emailed to the client
+  filedAt: timestamp("filed_at", { withTimezone: true }), // signed copy filed in the client's Documents in the app
+  lastError: text("last_error"),
+  createdBy: text("created_by").references(() => users.id, { onDelete: "set null" }),
   createdAt: created(),
   updatedAt: updated(),
 });

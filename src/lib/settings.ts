@@ -28,6 +28,8 @@ export type AppSettings = {
   system?: { heartbeatUrl: string };
   // the public address the "was it opened" image is loaded from; empty means opens are not recorded
   mail?: { trackBase: string };
+  // Bank of England base rate for each half year, used for statutory late payment interest
+  latePayment?: { rates: { from: string; base: number }[] };
   agent: {
     // instructions the inbox agent follows when it sorts mail and drafts replies
     instructions: string;

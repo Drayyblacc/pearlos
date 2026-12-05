@@ -9,6 +9,7 @@ import { collectEmail, collectLeads, triagePending } from "./agent/inbox";
 import { checkPayments, chaseOverdue, runPlans } from "./billing";
 import { financeSummary, incomeSince } from "./finance";
 import { fetchRates } from "./rates";
+import { checkAgreements } from "./agreements";
 import { listDomains } from "./twentyi";
 import { getSecret } from "./secrets";
 import { getSettings } from "./settings";
@@ -39,6 +40,11 @@ export const ROUTINES: Def[] = [
     key: "payment_check", name: "Stripe payment check", everyMinutes: 15,
     description: "Marks invoices paid when the client pays through the Stripe link, and alerts you.",
     run: async () => { const r = await checkPayments(); return "skipped" in r && r.skipped ? r.skipped : `${r.checked} links checked, ${r.paid.length} payments recorded`; },
+  },
+  {
+    key: "agreements", name: "Agreements signed in the client app", everyMinutes: 5,
+    description: "Asks the client app whether each agreement waiting for a signature has been signed. When one has, builds the signed copy, emails it to the client and files it in their Documents.",
+    run: async () => { const r = await checkAgreements(); return r.connected ? `${r.checked} waiting, ${r.signed.length ? `signed: ${r.signed.join(", ")}` : "none newly signed"}${r.errors.length ? `; problems: ${r.errors.join("; ")}` : ""}` : "The client app is not connected"; },
   },
   {
     key: "rates", name: "Exchange rates", atTime: "06:40",

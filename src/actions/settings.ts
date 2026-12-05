@@ -5,6 +5,7 @@ import { logActivity } from "@/lib/log";
 import { getSettings, saveSettings } from "@/lib/settings";
 import type { Provider } from "@/lib/ai/providers";
 import { str, toNum } from "@/lib/format";
+import { DEFAULT_BASE_RATES, readBaseRates } from "@/lib/latepay";
 import { SECRET_FIELDS, saveSecrets, getSecret, ollamaBase, anthropicHeaders, type SecretName } from "@/lib/secrets";
 import { findTelegramChat, testChannel } from "@/lib/notify";
 import { testStripe } from "@/lib/stripe";
@@ -46,6 +47,8 @@ export async function saveSettingsAction(fd: FormData) {
     invoiceTerms: str(fd.get("invoice_terms")) ?? "",
   };
   s.invoiceStartAt = Math.max(1, Math.floor(toNum(fd.get("invoice_start")) ?? 1));
+  // lines that cannot be read are dropped; the box shows what was kept after saving
+  if (fd.has("base_rates")) { const r = readBaseRates(String(fd.get("base_rates") ?? "")); s.latePayment = { rates: r.rates.length ? r.rates : DEFAULT_BASE_RATES }; }
   s.currency = str(fd.get("currency")) ?? "GBP";
   s.invoicePrefix = str(fd.get("invoice_prefix")) ?? "INV";
   s.monthlyTarget = toNum(fd.get("monthly_target")) ?? s.monthlyTarget;
@@ -164,6 +167,11 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
     }
     if (which === "whatsapp") { await testChannel("whatsapp"); return { ok: "Test message sent to your WhatsApp." }; }
     if (which === "stripe") { await testStripe(); return { ok: "Stripe key works." }; }
+    if (which === "clientapp") {
+      const { callDoor } = await import("@/lib/door");
+      const r = await callDoor<{ now: string }>("ping", {});
+      return { ok: `Connected. The client app answered, schema ${r.schemaVersion}.` };
+    }
     if (which === "leads") {
       const url = (await getSecret("SUPABASE_URL"))?.replace(/\/$/, ""), key = await getSecret("SUPABASE_SERVICE_KEY");
       if (!url || !key) return { error: "Add the project address and the secret key." };

@@ -191,9 +191,10 @@ export async function queueInvoiceEmail(fd: FormData) {
   const id = String(fd.get("id"));
   const kind = fd.get("kind") === "reminder" ? "reminder" : "invoice";
   const { draftInvoiceEmail } = await import("@/lib/billing");
-  const item = await draftInvoiceEmail(id, kind);
+  const late = fd.get("late") === "1";
+  const item = await draftInvoiceEmail(id, kind, late);
   if (!item) return;
-  await logActivity({ userId: user.id, action: "create", entity: "invoice", entityId: id, summary: `${user.name} drafted the ${kind} email for approval` });
+  await logActivity({ userId: user.id, action: "create", entity: "invoice", entityId: id, summary: `${user.name} drafted the ${late ? "final reminder with late payment figures" : `${kind} email`} for approval` });
   redirect(`/queue?id=${item.id}`);
 }
 
