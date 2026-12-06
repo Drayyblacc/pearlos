@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { RefreshCw, Mail, Globe, Receipt, BellRing, ShieldAlert, ListPlus, X, Undo2 } from "lucide-react";
+import { RefreshCw, Mail, Globe, Receipt, BellRing, ShieldAlert, ListPlus, X, Undo2, LifeBuoy, MessagesSquare } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { getSettings } from "@/lib/settings";
@@ -11,7 +11,7 @@ import { ago, dateTime } from "@/lib/format";
 import { Act } from "@/components/Act";
 import { myMailAccounts, queueVisibleTo } from "@/lib/mail";
 
-const SRC = { email: Mail, website: Globe, invoice: Receipt, reminder: BellRing } as const;
+const SRC = { email: Mail, website: Globe, invoice: Receipt, reminder: BellRing, app_query: LifeBuoy, app_chat: MessagesSquare } as const;
 const TABS = [["waiting", "Waiting"], ["sent", "Sent"], ["dismissed", "Dismissed"], ["spam", "Spam"]] as const;
 
 export default async function Queue({ searchParams }: { searchParams: Promise<{ tab?: string; id?: string }> }) {
@@ -73,7 +73,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<{ 
             <div className="card">
               <div className="row between" style={{ alignItems: "flex-start" }}>
                 <div>
-                  <div className="eyebrow">{sel.q.source === "website" ? "Website enquiry" : sel.q.source === "email" ? "Email" : sel.q.source === "invoice" ? "Invoice ready to send" : "Payment reminder"} · {dateTime(sel.q.receivedAt)}</div>
+                  <div className="eyebrow">{({ website: "Website enquiry", email: "Email", invoice: "Invoice ready to send", reminder: "Payment reminder", app_query: "Client query, from the client app", app_chat: "Client message, from the client app", agreement: "Agreement to sign", prospect: "Outreach", followup: "Follow up" } as Record<string, string>)[sel.q.source] ?? "Message"} · {dateTime(sel.q.receivedAt)}</div>
                   <h2 className="h2" style={{ fontSize: 20, margin: "6px 0" }}>{sel.q.subject}</h2>
                   <div className="muted">{sel.q.fromName} &lt;{sel.q.fromEmail}&gt; {sel.client && <> · <Link href={`/clients/${sel.client.id}`} style={{ textDecoration: "underline" }}>{sel.client.name}</Link> <Status value={sel.client.status} /></>}</div>
                 </div>

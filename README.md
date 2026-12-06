@@ -297,8 +297,10 @@ If the app cannot be reached, nothing is lost: each step is tried again on the n
 
 - a client made in the app is created or joined here
 - a care plan made in the app comes in switched off, with a to-do to check it
-- a query raised by a client becomes a high priority to-do and an alert
-- a message from a client becomes one to-do per conversation and an alert
+- a query raised by a client goes into Approvals, like an email
+- a message from a client goes into Approvals, with messages in the same conversation kept together until you reply
 - a file a client uploads is copied into their files here
 
-Things staff do in the app do not raise to-dos. The first run only notes where the change list has got to, so old history is not replayed. If the app cannot be reached, the place is not moved on and nothing is missed. Replies to queries and messages are still written in the client app for now.
+Things staff do in the app are not brought in as work to do. The first run only notes where the change list has got to, so old history is not replayed. If the app cannot be reached, the place is not moved on and nothing is missed.
+
+**Replying.** A client query or message in Approvals is answered the same way as an email: the inbox agent drafts a reply, you edit it, and Approve and post in the client app puts it on the query or in the conversation under your name. The client is told by the app, and nothing is emailed from Pearl OS. If the app cannot be reached the reply is kept and you press again; a reply is never posted twice. Queries already open when the two are joined come into Approvals with the import. The inbox agent never treats these as spam or as a new lead.

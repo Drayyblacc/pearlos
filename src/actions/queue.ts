@@ -9,6 +9,7 @@ import { getSettings } from "@/lib/settings";
 import { canUseMailbox, queueVisibleTo, sendMail } from "@/lib/mail";
 import type { User } from "@/db/schema";
 import { triage } from "@/lib/agent/inbox";
+import { callDoor } from "@/lib/door";
 import { runRoutine } from "@/lib/routines";
 import { str } from "@/lib/format";
 import { blocked, ensureDeal, onOutbound } from "@/lib/sales";
@@ -32,6 +33,27 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
   const item = await load(String(fd.get("id")), user);
   if (item.status === "sent") return { error: "Already sent." };
   const d = draftFrom(fd);
+  // a client's query or message from the client app is answered in the app, not by email
+  if (item.source === "app_query" || item.source === "app_chat") {
+    const text = d.draftBody.trim();
+    if (!text) return { error: "Write the reply first." };
+    if (!item.inReplyTo) return { error: "This item has lost its link to the client app. Reply in the app." };
+    await db.update(t.queueItems).set({ draftBody: d.draftBody }).where(eq(t.queueItems.id, item.id));
+    try {
+      const who = { author_email: user.email, author_name: user.name };
+      // the key is the item itself, so pressing twice or a retry after a timeout can never post the reply twice
+      if (item.source === "app_query") await callDoor("query.reply", { query_id: item.inReplyTo, body: text, visible_to_client: true, ...who }, { key: `queue:${item.id}` });
+      else await callDoor("message.send", { conversation_id: item.inReplyTo, body: text, ...who }, { key: `queue:${item.id}` });
+    } catch (e) {
+      await db.update(t.queueItems).set({ error: `Not posted: ${(e as Error).message}` }).where(eq(t.queueItems.id, item.id));
+      return { error: `Not posted: ${(e as Error).message}` };
+    }
+    await db.update(t.queueItems).set({ status: "sent", handledBy: user.id, handledAt: new Date(), error: null }).where(eq(t.queueItems.id, item.id));
+    if (item.clientId) await db.update(t.clients).set({ updatedAt: new Date() }).where(eq(t.clients.id, item.clientId));
+    await logActivity({ userId: user.id, action: "create", entity: "email", entityId: item.id, summary: `${user.name} approved and posted a reply in the client app to ${item.fromName ?? "a client"}: "${item.subject}"`, meta: { via: "client app", body: text } });
+    revalidatePath("/queue");
+    return { ok: item.source === "app_query" ? "Posted on the query in the client app. The client is told there." : "Posted in the client's conversation in the app." };
+  }
   if (!d.draftTo || !d.draftBody.trim()) return { error: "Add a recipient and a message." };
   const s = await getSettings();
   const accountId = str(fd.get("accountId")) ?? item.mailAccountId ?? s.agent.defaultSendAccountId;

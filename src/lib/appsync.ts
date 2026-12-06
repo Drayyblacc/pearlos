@@ -4,6 +4,7 @@ import { db, t } from "@/db";
 import { callDoor, DoorError } from "./door";
 import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer, type ClientStep, type PlanStep } from "./appimport";
 import { anchorOf } from "./invoicefmt";
+import { bringOpenQueries } from "./appevents";
 
 /** Every row of one table the door lets Pearl OS read, a page at a time. */
 async function listAll<T>(table: string): Promise<T[]> {
@@ -73,5 +74,7 @@ export async function applyImport(clientIds: string[], planIds: string[], userId
     await db.insert(t.plans).values({ clientId, description: p.name, amount: p.amount, currency: p.currency, interval: p.interval, nextDate, anchorDay: anchorOf(nextDate), active: false, appId: p.appId });
     done.plans++;
   }
+  // queries already open for the clients just joined go into Approvals
+  await bringOpenQueries().catch((e) => done.problems.push(`Open queries were not read: ${(e as Error).message}`));
   return done;
 }

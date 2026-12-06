@@ -110,7 +110,10 @@ async function knowledge(subject: string, body: string) {
 export async function triage(item: QueueItem, extraInstruction?: string) {
   const s = await getSettings();
   const { provider, model } = await agentModel();
-  const [client] = item.fromEmail ? await db.select().from(t.clients).where(eq(t.clients.email, item.fromEmail)) : [];
+  // a query or message from the client app already knows its client, and can never be spam or a new lead
+  const fromApp = item.source === "app_query" || item.source === "app_chat";
+  const [client] = fromApp && item.clientId ? await db.select().from(t.clients).where(eq(t.clients.id, item.clientId))
+    : item.fromEmail ? await db.select().from(t.clients).where(eq(t.clients.email, item.fromEmail)) : [];
   const history = client ? await db.select({ subject: t.queueItems.subject, summary: t.queueItems.summary, status: t.queueItems.status, at: t.queueItems.receivedAt })
     .from(t.queueItems).where(and(eq(t.queueItems.clientId, client.id), sql`${t.queueItems.id} <> ${item.id}`)).orderBy(desc(t.queueItems.receivedAt)).limit(5) : [];
   const notes = await knowledge(item.subject ?? "", item.body ?? "");
@@ -142,9 +145,9 @@ export async function triage(item: QueueItem, extraInstruction?: string) {
     return null;
   }
 
-  const spam = out.spam === true;
-  let clientId = client?.id ?? null;
-  if (!clientId && !spam && item.fromEmail) {
+  const spam = !fromApp && out.spam === true;
+  let clientId = fromApp ? item.clientId : client?.id ?? null;
+  if (!clientId && !spam && item.fromEmail && !fromApp) {
     const [c] = await db.insert(t.clients).values({
       name: item.fromName || item.fromEmail, email: item.fromEmail, status: "lead",
       notes: `First contact via ${item.source}: ${String(out.summary ?? item.subject ?? "").slice(0, 300)}`,

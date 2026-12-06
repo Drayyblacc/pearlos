@@ -1,15 +1,14 @@
 import "server-only";
-import { and, eq, isNotNull, like, ne } from "drizzle-orm";
+import { and, eq, isNotNull, like } from "drizzle-orm";
 import { db, t } from "@/db";
 import { callDoor, doorConfigured } from "./door";
 import { safeFetch } from "./netguard";
 import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer } from "./appimport";
 import { anchorOf } from "./invoicefmt";
 import { logActivity } from "./log";
-import { notify } from "./notify";
 
 // Keeps Pearl OS up to date with the client app. Every couple of minutes it asks the app's change list what is new
-// and brings it in: clients, care plans, client queries, client messages and files clients upload.
+// and brings it in: clients, care plans, files clients upload, and client queries and messages, which go to Approvals.
 // Things staff did in the app, and Pearl OS's own writes, are skipped where bringing them in would only echo them back.
 
 type Event = { id: number; at: string; table: string; op: string; row_id: string; other_id: string | null; client_id: string | null; actor: string | null; actor_is_internal: boolean | null };
@@ -46,9 +45,9 @@ async function todo(marker: string, title: string, details: string, priority: "n
 }
 
 async function clientName(appId: string | null) {
-  if (!appId) return { id: null as string | null, name: "A client" };
-  const [c] = await db.select({ id: t.clients.id, name: t.clients.name, company: t.clients.company }).from(t.clients).where(eq(t.clients.appId, appId));
-  return c ? { id: c.id, name: c.company || c.name } : { id: null, name: "A client not yet in Pearl OS" };
+  if (!appId) return { id: null as string | null, name: "A client", email: null as string | null, contact: null as string | null };
+  const [c] = await db.select({ id: t.clients.id, name: t.clients.name, company: t.clients.company, email: t.clients.email }).from(t.clients).where(eq(t.clients.appId, appId));
+  return c ? { id: c.id, name: c.company || c.name, email: c.email, contact: c.name } : { id: null, name: "A client not yet in Pearl OS", email: null, contact: null };
 }
 
 /** Clients made in the app are joined or created here by the same rules as the import page. One that is unclear becomes a to-do. */
@@ -87,31 +86,60 @@ async function bringPlans(ids: string[], out: string[]) {
   }
 }
 
-async function bringQueries(ids: string[], out: string[]) {
-  type Q = { id: string; client_id: string; title: string; detail: string | null; number?: number };
-  for (const q of await rows<Q>("queries", ids)) {
+type Query = { id: string; client_id: string; title: string; detail: string | null; number?: number; status?: string };
+
+/**
+ * A client's query goes into Approvals like an email does: the inbox agent drafts a reply, a person approves it,
+ * and the approved reply is posted back into the client app. Each query comes in once.
+ */
+async function queueQueries(list: Query[], out: string[]) {
+  for (const q of list) {
     const c = await clientName(q.client_id);
-    if (await todo(`app:query:${q.id}`, `Client query from ${c.name}: ${clip(q.title, 120)}`, `${c.name} raised a query in the client app${q.number ? ` (number ${q.number})` : ""}.\n\n${clip(q.title, 300)}\n${clip(q.detail, 1500)}\n\nAnswer it in the client app for now.`, "high")) {
-      await notify(`Client query from ${c.name}`, `${clip(q.title, 200)}\n\n${clip(q.detail, 600)}`).catch(() => {});
-      out.push(`query from ${c.name}`);
-    }
+    if (!c.id) continue; // its client is not joined yet; it comes in when the client does
+    const externalId = `app:query:${q.id}`;
+    const [have] = await db.select({ id: t.queueItems.id }).from(t.queueItems).where(eq(t.queueItems.externalId, externalId));
+    if (have) continue;
+    await db.insert(t.queueItems).values({ source: "app_query", status: "new", externalId, inReplyTo: q.id, fromName: c.contact ? `${c.contact}, ${c.name}` : c.name, fromEmail: c.email,
+      subject: clip(q.title, 200) || "Client query", body: `${q.number ? `Query ${q.number} in the client app.\n\n` : ""}${clip(q.title, 300)}\n\n${clip(q.detail, 6000)}`.trim(), clientId: c.id, urgency: "high" });
+    out.push(`query from ${c.name}`);
   }
 }
 
-/** Client messages: one open to-do per conversation, so a run of messages does not become a run of to-dos. */
+/** Queries already open in the app when the two are joined. Safe to call again: each query comes in once. */
+export async function bringOpenQueries() {
+  const out: string[] = [], all: Query[] = [];
+  for (let after: string | null = null, n = 0; n < 100; n++) {
+    const page: { rows: Query[]; next: string | null } = await callDoor("rows.list", { table: "queries", after, limit: 200 });
+    all.push(...page.rows);
+    if (!page.next) break;
+    after = page.next;
+  }
+  await queueQueries(all.filter((q) => q.status === "open" || q.status === "in_progress"), out);
+  return out.length;
+}
+
+/**
+ * Client messages go into Approvals too. Messages in one conversation that arrive before a reply is sent are kept
+ * together in one item, so a run of short messages is answered once.
+ */
 async function bringMessages(events: Event[], out: string[]) {
   type M = { id: string; conversation_id: string; body: string; created_at: string };
-  const msgs = await rows<M>("messages", events.map((e) => e.row_id));
+  const msgs = (await rows<M>("messages", events.map((e) => e.row_id))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
   const clientOf = new Map(events.map((e) => [e.row_id, e.client_id]));
-  const seen = new Set<string>();
   for (const m of msgs) {
-    if (seen.has(m.conversation_id)) continue;
-    seen.add(m.conversation_id);
-    const c = await clientName(clientOf.get(m.id) ?? null), marker = `app:chat:${m.conversation_id}`;
-    const [open] = await db.select({ id: t.tasks.id }).from(t.tasks).where(and(like(t.tasks.details, `%[${marker}]%`), ne(t.tasks.status, "done")));
-    if (open) continue;
-    await db.insert(t.tasks).values({ title: `New message from ${c.name} in the client app`, details: `"${clip(m.body, 600)}"\n\nReply in the client app for now.\n\n[${marker}]`, priority: "high", dueDate: new Date() });
-    await notify(`Message from ${c.name}`, clip(m.body, 600)).catch(() => {});
+    const c = await clientName(clientOf.get(m.id) ?? null);
+    if (!c.id) continue;
+    const mine = await db.select({ id: t.queueItems.id, status: t.queueItems.status, body: t.queueItems.body, references: t.queueItems.references }).from(t.queueItems)
+      .where(and(eq(t.queueItems.source, "app_chat"), eq(t.queueItems.inReplyTo, m.conversation_id)));
+    if (mine.some((i) => (i.references ?? "").split(" ").includes(m.id))) continue; // already here
+    const open = mine.find((i) => i.status === "new" || i.status === "drafted");
+    if (open) {
+      // a draft a person may already be editing is left alone; one not yet drafted is drafted afresh with the new message in it
+      await db.update(t.queueItems).set({ body: `${open.body ?? ""}\n\n${clip(m.body, 4000)}`, references: `${open.references ?? ""} ${m.id}`.trim(), receivedAt: new Date(), ...(open.status === "new" ? { error: null } : {}) }).where(eq(t.queueItems.id, open.id));
+      continue;
+    }
+    await db.insert(t.queueItems).values({ source: "app_chat", status: "new", externalId: `app:chat:${m.conversation_id}:${m.id}`, inReplyTo: m.conversation_id, references: m.id, fromName: c.contact ? `${c.contact}, ${c.name}` : c.name, fromEmail: c.email,
+      subject: `Message from ${c.name}`, body: clip(m.body, 4000), clientId: c.id, urgency: "normal" });
     out.push(`message from ${c.name}`);
   }
 }
@@ -147,6 +175,7 @@ export async function syncClientApp(): Promise<string> {
     let id = 0;
     for (let n = 0; n < 400; n++) { const p: Page = await callDoor("events.since", { after_id: id, limit: 500 }); id = p.last_id || id; if (!p.more) break; }
     await setCursor(id);
+    await bringOpenQueries();
     return "Connected. From now on anything new in the client app comes in by itself. Use Clients, From the client app, for what is already there";
   }
   const out: string[] = [];
@@ -158,7 +187,7 @@ export async function syncClientApp(): Promise<string> {
     // clients first, so a care plan or query in the same batch finds its client
     const c = ids("clients", (e) => e.op !== "delete"); if (c.length) await bringClients(c, out);
     const r = ids("retainers", (e) => e.op === "insert"); if (r.length) await bringPlans(r, out);
-    const q = ids("queries", client); if (q.length) await bringQueries(q, out);
+    const q = ids("queries", client); if (q.length) await queueQueries(await rows<Query>("queries", q), out);
     const m = ev.filter((e) => e.table === "messages" && client(e)); if (m.length) await bringMessages(m, out);
     const d = ids("documents", client); if (d.length) await bringFiles(d, out);
     // only moved on once the whole batch is in; if anything above throws, the same batch is tried again next time
