@@ -10,6 +10,7 @@ import { checkPayments, chaseOverdue, runPlans } from "./billing";
 import { financeSummary, incomeSince } from "./finance";
 import { fetchRates } from "./rates";
 import { checkAgreements } from "./agreements";
+import { syncClientApp } from "./appevents";
 import { listDomains } from "./twentyi";
 import { getSecret } from "./secrets";
 import { getSettings } from "./settings";
@@ -40,6 +41,11 @@ export const ROUTINES: Def[] = [
     key: "payment_check", name: "Stripe payment check", everyMinutes: 15,
     description: "Marks invoices paid when the client pays through the Stripe link, and alerts you.",
     run: async () => { const r = await checkPayments(); return "skipped" in r && r.skipped ? r.skipped : `${r.checked} links checked, ${r.paid.length} payments recorded`; },
+  },
+  {
+    key: "client_app", name: "Client app sync", everyMinutes: 2,
+    description: "Asks the client app what has changed and brings it in: new clients, new care plans (switched off until checked), client queries, client messages and files clients upload. Nothing is sent to anyone.",
+    run: syncClientApp,
   },
   {
     key: "agreements", name: "Agreements signed in the client app", everyMinutes: 5,

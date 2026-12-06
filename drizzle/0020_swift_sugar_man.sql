@@ -1,0 +1,1 @@
+ALTER TABLE "plans" ADD COLUMN "app_id" text;

@@ -21,6 +21,7 @@ export default async function Clients({ searchParams }: { searchParams: Promise<
     <>
       <PageHead eyebrow="Relationships" title="Clients" sub={`${rows.length} shown`}>
         <form className="row"><input className="input" name="q" placeholder="Search clients" defaultValue={q} style={{ width: 220 }} /><button className="icon-btn"><Search /></button></form>
+        <Link href="/clients/from-app" className="btn" title="Bring clients and care plans in from the client app">From the client app</Link>
         <Link href="/clients/new" className="btn primary"><Plus /> New client</Link>
       </PageHead>
       <div className="seg" style={{ marginBottom: 16 }}>

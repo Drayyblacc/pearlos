@@ -415,6 +415,8 @@ export const plans = pgTable("plans", {
   leadDays: integer("lead_days").default(0).notNull(),
   dueDays: integer("due_days").default(14).notNull(),
   active: boolean("active").default(true).notNull(),
+  // the care plan in the client app this was brought in from, so it is never brought in twice
+  appId: text("app_id"),
   createdAt: created(),
   updatedAt: updated(),
 });

@@ -288,3 +288,17 @@ On a client's page, Agreements holds the PDFs they are asked to sign.
 3. Every five minutes Pearl OS asks the app whether it has been signed. When it has, Pearl OS checks the signature is for the exact file it offered, builds the signed copy (the original pages plus one page recording who signed, when, how and from where), emails it to the signer, files it in their Documents in the app, and keeps it in the client's files here. That email is the one message that goes out without approval, because it only confirms what the client just did.
 
 If the app cannot be reached, nothing is lost: each step is tried again on the next run and is never done twice. Record a signed copy is for an agreement that came back by email or on paper.
+
+## Bringing things in from the client app
+
+**Once, when you connect.** Clients, From the client app reads the clients, their logins and their care plans, and shows what would happen before anything is saved. A client already in Pearl OS is joined to its record in the app, matched by email address and then by name, and gains any email or phone number it lacked. A client not in Pearl OS is created. Where two Pearl OS clients could be the one, nothing is guessed. Care plans come in switched off, so nothing is invoiced until you have checked the amount and date and switched each one on. Plans billed quarterly are left out, because Pearl OS bills monthly or yearly. It is safe to run again.
+
+**Then by itself.** The routine Client app sync runs every two minutes. It asks the app's change list what is new and brings it in:
+
+- a client made in the app is created or joined here
+- a care plan made in the app comes in switched off, with a to-do to check it
+- a query raised by a client becomes a high priority to-do and an alert
+- a message from a client becomes one to-do per conversation and an alert
+- a file a client uploads is copied into their files here
+
+Things staff do in the app do not raise to-dos. The first run only notes where the change list has got to, so old history is not replayed. If the app cannot be reached, the place is not moved on and nothing is missed. Replies to queries and messages are still written in the client app for now.

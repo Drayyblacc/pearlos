@@ -1,0 +1,170 @@
+import "server-only";
+import { and, eq, isNotNull, like, ne } from "drizzle-orm";
+import { db, t } from "@/db";
+import { callDoor, doorConfigured } from "./door";
+import { safeFetch } from "./netguard";
+import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer } from "./appimport";
+import { anchorOf } from "./invoicefmt";
+import { logActivity } from "./log";
+import { notify } from "./notify";
+
+// Keeps Pearl OS up to date with the client app. Every couple of minutes it asks the app's change list what is new
+// and brings it in: clients, care plans, client queries, client messages and files clients upload.
+// Things staff did in the app, and Pearl OS's own writes, are skipped where bringing them in would only echo them back.
+
+type Event = { id: number; at: string; table: string; op: string; row_id: string; other_id: string | null; client_id: string | null; actor: string | null; actor_is_internal: boolean | null };
+const CURSOR = "client_app_cursor";
+
+async function cursor(): Promise<number | null> {
+  const [r] = await db.select({ value: t.settings.value }).from(t.settings).where(eq(t.settings.key, CURSOR));
+  const n = (r?.value as { id?: number } | undefined)?.id;
+  return typeof n === "number" ? n : null;
+}
+async function setCursor(id: number) {
+  const value = { id, at: new Date().toISOString() };
+  await db.insert(t.settings).values({ key: CURSOR, value }).onConflictDoUpdate({ target: t.settings.key, set: { value, updatedAt: new Date() } });
+}
+/** When Pearl OS last heard from the client app, for showing on a page. */
+export async function lastSync(): Promise<string | null> {
+  const [r] = await db.select({ value: t.settings.value }).from(t.settings).where(eq(t.settings.key, CURSOR));
+  return (r?.value as { at?: string } | undefined)?.at ?? null;
+}
+
+async function rows<T>(table: string, ids: string[]): Promise<T[]> {
+  const out: T[] = [];
+  for (let i = 0; i < ids.length; i += 100) out.push(...(await callDoor<{ rows: T[] }>("rows.get", { table, ids: ids.slice(i, i + 100) })).rows);
+  return out;
+}
+const clip = (s: string | null | undefined, n: number) => { const v = (s ?? "").trim(); return v.length > n ? `${v.slice(0, n)}...` : v; };
+
+/** A to-do for staff, made once: the marker in its details stops the same thing making a second one. */
+async function todo(marker: string, title: string, details: string, priority: "normal" | "high" = "normal") {
+  const [have] = await db.select({ id: t.tasks.id }).from(t.tasks).where(like(t.tasks.details, `%[${marker}]%`));
+  if (have) return false;
+  await db.insert(t.tasks).values({ title: title.slice(0, 200), details: `${details}\n\n[${marker}]`, priority, dueDate: new Date() });
+  return true;
+}
+
+async function clientName(appId: string | null) {
+  if (!appId) return { id: null as string | null, name: "A client" };
+  const [c] = await db.select({ id: t.clients.id, name: t.clients.name, company: t.clients.company }).from(t.clients).where(eq(t.clients.appId, appId));
+  return c ? { id: c.id, name: c.company || c.name } : { id: null, name: "A client not yet in Pearl OS" };
+}
+
+/** Clients made in the app are joined or created here by the same rules as the import page. One that is unclear becomes a to-do. */
+async function bringClients(ids: string[], out: string[]) {
+  const app = (await rows<AppClient>("clients", ids)).filter((c) => c.status !== "archived");
+  if (!app.length) return;
+  const pearl = await db.select({ id: t.clients.id, name: t.clients.name, company: t.clients.company, email: t.clients.email, appId: t.clients.appId }).from(t.clients);
+  const fresh = app.filter((c) => !pearl.some((p) => p.appId === c.id));
+  if (!fresh.length) return;
+  // a client just made has no logins yet, so its own contact fields are all there is to go on
+  const members: AppMember[] = [], profiles: AppProfile[] = [];
+  for (const step of planClients(fresh, members, profiles, pearl)) {
+    if (step.action === "unclear") { if (await todo(`app:client:${step.appId}`, `Join "${step.name}" from the client app by hand`, `A client called ${step.name} was added in the client app. ${step.why}: ${step.pearlName}. Open Clients, From the client app, once that is sorted.`)) out.push(`${step.name} needs joining by hand`); continue; }
+    let pearlId = step.pearlId, made = false;
+    if (step.action === "create") { const [m] = await db.insert(t.clients).values({ name: step.contact.name, company: step.name, email: step.contact.email, phone: step.contact.phone, status: "active" }).returning({ id: t.clients.id }); pearlId = m.id; made = true; }
+    if (!pearlId) continue;
+    try { await callDoor("client.link", { id: step.appId, external_ref: pearlId }, { key: `client:${pearlId}:link` }); }
+    catch (e) { if (made) await db.delete(t.clients).where(eq(t.clients.id, pearlId)); throw e; }
+    await db.update(t.clients).set({ appId: step.appId }).where(eq(t.clients.id, pearlId));
+    await logActivity({ actorType: "SYSTEM", action: made ? "create" : "update", entity: "client", entityId: pearlId, summary: made ? `Client ${step.name} came in from the client app` : `Client ${step.name} joined to its record in the client app` });
+    out.push(made ? `new client ${step.name}` : `joined ${step.name}`);
+  }
+}
+
+/** A care plan made in the app comes in switched off, with a to-do to check it, so nothing is invoiced unseen. */
+async function bringPlans(ids: string[], out: string[]) {
+  const have = new Set((await db.select({ appId: t.plans.appId }).from(t.plans).where(isNotNull(t.plans.appId))).map((p) => p.appId as string));
+  for (const p of planPlans(await rows<AppRetainer>("retainers", ids), have)) {
+    if (p.action !== "create" || !p.interval) continue;
+    const c = await clientName(p.clientAppId);
+    if (!c.id) continue; // its client has not come in yet; the import page will offer it
+    const nextDate = new Date(`${p.nextDate}T00:00:00Z`);
+    await db.insert(t.plans).values({ clientId: c.id, description: p.name, amount: p.amount, currency: p.currency, interval: p.interval, nextDate, anchorDay: anchorOf(nextDate), active: false, appId: p.appId });
+    await todo(`app:plan:${p.appId}`, `Check and switch on the care plan "${p.name}" for ${c.name}`, `This care plan was added in the client app and has come into Pearl OS switched off: ${p.currency} ${p.amount.toFixed(2)} ${p.interval}, next period ${p.nextDate}. Check the amount and date under Finance, then switch it on. Nothing is invoiced until you do.`);
+    out.push(`care plan ${p.name} for ${c.name}, switched off`);
+  }
+}
+
+async function bringQueries(ids: string[], out: string[]) {
+  type Q = { id: string; client_id: string; title: string; detail: string | null; number?: number };
+  for (const q of await rows<Q>("queries", ids)) {
+    const c = await clientName(q.client_id);
+    if (await todo(`app:query:${q.id}`, `Client query from ${c.name}: ${clip(q.title, 120)}`, `${c.name} raised a query in the client app${q.number ? ` (number ${q.number})` : ""}.\n\n${clip(q.title, 300)}\n${clip(q.detail, 1500)}\n\nAnswer it in the client app for now.`, "high")) {
+      await notify(`Client query from ${c.name}`, `${clip(q.title, 200)}\n\n${clip(q.detail, 600)}`).catch(() => {});
+      out.push(`query from ${c.name}`);
+    }
+  }
+}
+
+/** Client messages: one open to-do per conversation, so a run of messages does not become a run of to-dos. */
+async function bringMessages(events: Event[], out: string[]) {
+  type M = { id: string; conversation_id: string; body: string; created_at: string };
+  const msgs = await rows<M>("messages", events.map((e) => e.row_id));
+  const clientOf = new Map(events.map((e) => [e.row_id, e.client_id]));
+  const seen = new Set<string>();
+  for (const m of msgs) {
+    if (seen.has(m.conversation_id)) continue;
+    seen.add(m.conversation_id);
+    const c = await clientName(clientOf.get(m.id) ?? null), marker = `app:chat:${m.conversation_id}`;
+    const [open] = await db.select({ id: t.tasks.id }).from(t.tasks).where(and(like(t.tasks.details, `%[${marker}]%`), ne(t.tasks.status, "done")));
+    if (open) continue;
+    await db.insert(t.tasks).values({ title: `New message from ${c.name} in the client app`, details: `"${clip(m.body, 600)}"\n\nReply in the client app for now.\n\n[${marker}]`, priority: "high", dueDate: new Date() });
+    await notify(`Message from ${c.name}`, clip(m.body, 600)).catch(() => {});
+    out.push(`message from ${c.name}`);
+  }
+}
+
+/** A file a client uploads in the app is copied into their files here, so staff see it without opening the app. */
+async function bringFiles(ids: string[], out: string[]) {
+  type D = { id: string; client_id: string | null; name: string; mime_type: string | null; file_size: number | null };
+  for (const d of await rows<D>("documents", ids)) {
+    const c = await clientName(d.client_id);
+    if (!c.id) continue;
+    const marker = `app:doc:${d.id}`;
+    if ((d.file_size ?? 0) > 8_000_000) { await todo(marker, `${c.name} uploaded a large file: ${clip(d.name, 100)}`, `It is over 8 MB, so it was not copied into Pearl OS. Open it in the client app.`); out.push(`large file from ${c.name}`); continue; }
+    const [have] = await db.select({ id: t.tasks.id }).from(t.tasks).where(like(t.tasks.details, `%[${marker}]%`));
+    if (have) continue;
+    const f = await callDoor<{ url: string; name: string; mime: string | null; size: number }>("file.url", { kind: "document", id: d.id });
+    const res = await safeFetch(f.url, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) throw new Error(`The file ${d.name} could not be fetched: the app answered ${res.status}`);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (bytes.length > 8_000_000) continue;
+    await db.insert(t.clientFiles).values({ clientId: c.id, name: clip(d.name, 150) || "Upload", mime: d.mime_type || f.mime || "application/octet-stream", size: bytes.length, data: bytes.toString("base64"), withInvoices: false, uploadedBy: null });
+    await todo(marker, `${c.name} uploaded a file: ${clip(d.name, 100)}`, `It has been copied into ${c.name}'s files in Pearl OS.`);
+    await logActivity({ actorType: "SYSTEM", action: "create", entity: "client", entityId: c.id, summary: `${c.name} uploaded "${clip(d.name, 100)}" in the client app; copied into their files` });
+    out.push(`file from ${c.name}`);
+  }
+}
+
+/** The routine. The first run only notes where the change list has got to: history is brought in from the import page, not replayed. */
+export async function syncClientApp(): Promise<string> {
+  if (!(await doorConfigured())) return "The client app is not connected";
+  let after = await cursor();
+  type Page = { events: Event[]; last_id: number; more: boolean };
+  if (after === null) {
+    let id = 0;
+    for (let n = 0; n < 400; n++) { const p: Page = await callDoor("events.since", { after_id: id, limit: 500 }); id = p.last_id || id; if (!p.more) break; }
+    await setCursor(id);
+    return "Connected. From now on anything new in the client app comes in by itself. Use Clients, From the client app, for what is already there";
+  }
+  const out: string[] = [];
+  for (let n = 0; n < 20; n++) {
+    const p: Page = await callDoor("events.since", { after_id: after, limit: 500 });
+    const ev = p.events;
+    const ids = (table: string, f: (e: Event) => boolean) => [...new Set(ev.filter((e) => e.table === table && f(e)).map((e) => e.row_id))];
+    const client = (e: Event) => e.op === "insert" && e.actor_is_internal === false;
+    // clients first, so a care plan or query in the same batch finds its client
+    const c = ids("clients", (e) => e.op !== "delete"); if (c.length) await bringClients(c, out);
+    const r = ids("retainers", (e) => e.op === "insert"); if (r.length) await bringPlans(r, out);
+    const q = ids("queries", client); if (q.length) await bringQueries(q, out);
+    const m = ev.filter((e) => e.table === "messages" && client(e)); if (m.length) await bringMessages(m, out);
+    const d = ids("documents", client); if (d.length) await bringFiles(d, out);
+    // only moved on once the whole batch is in; if anything above throws, the same batch is tried again next time
+    after = p.last_id || after;
+    await setCursor(after);
+    if (!p.more) break;
+  }
+  return out.length ? `Brought in: ${out.join("; ")}` : "Nothing new in the client app";
+}
