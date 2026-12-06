@@ -1,5 +1,6 @@
 "use server";
 import { revalidatePath } from "next/cache";
+import { askClientDelete, askClientEdit, needsApproval } from "@/lib/changes";
 import { redirect } from "next/navigation";
 import { and, eq } from "drizzle-orm";
 import { visibleTasks } from "@/lib/visibility";
@@ -22,6 +23,8 @@ export async function saveClient(fd: FormData) {
     notes: str(fd.get("notes")),
   };
   if (id) {
+    // anyone but the owner asks; nothing changes until the owner approves
+    if (needsApproval(user)) { const held = await askClientEdit(user, id, data); redirect(`/clients/${id}${held ? "?held=1" : ""}`); }
     await db.update(t.clients).set(data).where(eq(t.clients.id, id));
     await logActivity({ userId: user.id, action: "update", entity: "client", entityId: id, summary: `${user.name} updated client ${data.name}` });
     revalidatePath(`/clients/${id}`);
@@ -36,6 +39,7 @@ export async function deleteClient(fd: FormData) {
   const user = await requireUser("clients");
   if (user.role === "MEMBER") throw new Error("Only owner or admin can delete clients.");
   const id = String(fd.get("id"));
+  if (needsApproval(user)) { await askClientDelete(user, id); redirect(`/clients/${id}?held=1`); }
   const [c] = await db.delete(t.clients).where(eq(t.clients.id, id)).returning();
   await logActivity({ userId: user.id, action: "delete", entity: "client", entityId: id, summary: `${user.name} deleted client ${c?.name}`, meta: { snapshot: c } });
   redirect("/clients");

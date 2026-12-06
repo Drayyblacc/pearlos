@@ -16,8 +16,8 @@ import { RatesForm } from "@/components/FinanceTools";
 import { keptRates } from "@/lib/rates";
 import { CURRENCIES, rateOn } from "@/lib/fx";
 
-export default async function Finance({ searchParams }: { searchParams: Promise<{ kind?: string }> }) {
-  const { kind = "invoice" } = await searchParams;
+export default async function Finance({ searchParams }: { searchParams: Promise<{ kind?: string; held?: string }> }) {
+  const { kind = "invoice", held } = await searchParams;
   const s = await getSettings();
   const fin = await financeSummary();
   const invoices = await db.select({
@@ -52,6 +52,7 @@ export default async function Finance({ searchParams }: { searchParams: Promise<
         <Link href="/finance/invoices/new?kind=quote" className="btn"><FileText /> New quote</Link>
         <Link href="/finance/invoices/new" className="btn primary"><Plus /> New invoice</Link>
       </PageHead>
+      {held === "1" && <div className="flash ok" style={{ marginBottom: 16 }}>Your change to a plan has been sent to the owner. Nothing has changed yet: it takes effect when the owner approves it. You can follow it under Approvals.</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>
         <div className="card"><div className="card-title"><Wallet /> Received</div><div className="big" style={{ marginTop: 10 }}>{money(fin.cashReceived, s.currency)}</div>{est(fin.estimated.received)}</div>
         <div className="card"><div className="card-title"><FileText /> Outstanding</div><div className="big" style={{ marginTop: 10 }}>{money(fin.outstanding, s.currency)}</div>{est(fin.estimated.outstanding)}</div>

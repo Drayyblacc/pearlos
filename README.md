@@ -304,3 +304,13 @@ If the app cannot be reached, nothing is lost: each step is tried again on the n
 Things staff do in the app are not brought in as work to do. The first run only notes where the change list has got to, so old history is not replayed. If the app cannot be reached, the place is not moved on and nothing is missed.
 
 **Replying.** A client query or message in Approvals is answered the same way as an email: the inbox agent drafts a reply, you edit it, and Approve and post in the client app puts it on the query or in the conversation under your name. The client is told by the app, and nothing is emailed from Pearl OS. If the app cannot be reached the reply is kept and you press again; a reply is never posted twice. Queries already open when the two are joined come into Approvals with the import. The inbox agent never treats these as spam or as a new lead.
+
+## Changes that need the owner's approval
+
+The owner's own edits are saved at once. An edit by anyone else to a client's details or to a plan is not saved: it becomes a request that shows exactly what would change, and waits.
+
+- **What waits:** changing or deleting a client, adding a plan, switching a plan on or off, deleting a plan. Loading many plans at once is for the owner only. Adding a new client does not wait, because it bills nobody.
+- **Where:** Approvals has a card, Changes waiting for you, with the old and new value of each field, who asked and when. Approve does it; Reject leaves everything as it was, with an optional note the person sees.
+- **If the details moved on:** approving a request made against older details is refused when someone has since changed the same field, so one person's change is never silently undone. Reject it and ask again.
+- **The client app:** nothing is sent there until a change is real. Every two minutes Pearl OS sends the app whatever has changed for the clients and plans it knows about, and only the fields Pearl OS keeps, so the app's other details are left alone. A plan sent this way is marked in the app as managed by Pearl OS.
+- **The record:** the activity log shows who asked, what the change was, and who approved or rejected it.

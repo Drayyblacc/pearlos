@@ -58,7 +58,7 @@ export async function applyImport(clientIds: string[], planIds: string[], userId
         if (c.action === "create") await db.delete(t.clients).where(eq(t.clients.id, pearlId));
         throw e;
       }
-      await db.update(t.clients).set({ appId: c.appId }).where(eq(t.clients.id, pearlId));
+      await db.update(t.clients).set({ appId: c.appId, appPushHash: null }).where(eq(t.clients.id, pearlId));
       pearlFor.set(c.appId, pearlId);
       if (c.action === "create") done.created++; else done.linked++;
     } catch (e) {

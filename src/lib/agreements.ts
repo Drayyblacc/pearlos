@@ -39,7 +39,7 @@ export async function ensureAppClient(clientId: string): Promise<string> {
     if (same.length === 1) appId = (await callDoor<{ id: string }>("client.link", { id: same[0].id, external_ref: c.id }, { key: `client:${c.id}:link` })).id;
     else appId = (await callDoor<{ id: string }>("client.upsert", { external_ref: c.id, name: c.company || c.name, contact_name: c.name, contact_email: c.email, contact_phone: c.phone, website: null, status: "active" }, { key: `client:${c.id}:create`, silent: true })).id;
   }
-  await db.update(t.clients).set({ appId }).where(eq(t.clients.id, c.id));
+  await db.update(t.clients).set({ appId, appPushHash: null }).where(eq(t.clients.id, c.id));
   return appId;
 }
 

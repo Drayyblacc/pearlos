@@ -1,4 +1,6 @@
 import Link from "next/link";
+import { ChangesCard } from "@/components/ChangesCard";
+import { changesFor } from "@/lib/changes";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { RefreshCw, Mail, Globe, Receipt, BellRing, ShieldAlert, ListPlus, X, Undo2, LifeBuoy, MessagesSquare } from "lucide-react";
 import { db, t } from "@/db";
@@ -42,6 +44,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<{ 
         <span className="faint" style={{ fontSize: 12 }}>{routine?.lastRunAt ? `Last check ${ago(routine.lastRunAt)}${routine.lastStatus === "error" ? " (failed)" : ""}` : "Not checked yet"}</span>
         <form action={checkInboxNow}><button className="btn"><RefreshCw /> Check now</button></form>
       </PageHead>
+      <ChangesCard rows={await changesFor(user)} owner={user.role === "OWNER"} />
       {routine?.lastStatus === "error" && <div className="flash">Last inbox check failed: {routine.lastResult}</div>}
       <div className="seg" style={{ marginBottom: 16 }}>
         {TABS.map(([k, l]) => <Link key={k} href={`/queue?tab=${k}`} className={tab === k ? "on" : ""}>{l}{k === "waiting" && counts.waiting ? ` (${counts.waiting})` : ""}{k === "spam" && counts.spam ? ` (${counts.spam})` : ""}</Link>)}

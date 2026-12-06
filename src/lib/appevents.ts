@@ -1,4 +1,5 @@
 import "server-only";
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNotNull, like } from "drizzle-orm";
 import { db, t } from "@/db";
 import { callDoor, doorConfigured } from "./door";
@@ -66,7 +67,7 @@ async function bringClients(ids: string[], out: string[]) {
     if (!pearlId) continue;
     try { await callDoor("client.link", { id: step.appId, external_ref: pearlId }, { key: `client:${pearlId}:link` }); }
     catch (e) { if (made) await db.delete(t.clients).where(eq(t.clients.id, pearlId)); throw e; }
-    await db.update(t.clients).set({ appId: step.appId }).where(eq(t.clients.id, pearlId));
+    await db.update(t.clients).set({ appId: step.appId, appPushHash: null }).where(eq(t.clients.id, pearlId));
     await logActivity({ actorType: "SYSTEM", action: made ? "create" : "update", entity: "client", entityId: pearlId, summary: made ? `Client ${step.name} came in from the client app` : `Client ${step.name} joined to its record in the client app` });
     out.push(made ? `new client ${step.name}` : `joined ${step.name}`);
   }
@@ -166,6 +167,37 @@ async function bringFiles(ids: string[], out: string[]) {
   }
 }
 
+const fingerprint = (v: unknown) => createHash("sha1").update(JSON.stringify(v)).digest("hex");
+
+/**
+ * Sends the client app what has changed in Pearl OS for clients and plans it knows about. A change by a colleague only
+ * reaches this point after the owner has approved it, because until then the record itself has not changed.
+ * Only the fields Pearl OS keeps are sent; anything else the app holds is left as it is.
+ */
+async function pushChanges(out: string[]) {
+  const clients = await db.select().from(t.clients).where(isNotNull(t.clients.appId));
+  for (const c of clients) {
+    const args = { external_ref: c.id, name: c.company || c.name, contact_name: c.name, contact_email: c.email, contact_phone: c.phone, status: c.status === "past" ? "archived" : "active" };
+    const hash = fingerprint(args);
+    if (hash === c.appPushHash) continue;
+    // the first time a joined client is seen, the app already has these details: note them and send nothing
+    if (c.appPushHash) { await callDoor("client.upsert", args, { key: `client:${c.id}:${hash}` }); out.push(`sent changes to ${c.company || c.name}`); }
+    await db.update(t.clients).set({ appPushHash: hash }).where(eq(t.clients.id, c.id));
+  }
+  const appOf = new Map(clients.map((c) => [c.id, c.appId as string]));
+  for (const p of await db.select().from(t.plans)) {
+    const clientApp = appOf.get(p.clientId);
+    if (!clientApp || (!p.active && !p.appId)) continue; // a plan never switched on and never in the app stays here
+    const isNew = !p.appId, id = p.appId ?? randomUUID();
+    const args = { id, client_id: clientApp, plan_name: p.description, amount: Math.round(p.amount * p.quantity * 100) / 100, currency: p.currency, billing_interval: p.interval === "yearly" ? "annual" : "monthly", status: p.active ? "active" : "paused", renewal_date: p.nextDate.toISOString().slice(0, 10) };
+    const hash = fingerprint(args);
+    if (hash === p.appPushHash) continue;
+    // a plan brought in from the app and not yet touched is left alone; the app takes it as managed here once it is switched on or changed
+    if (isNew || p.appPushHash) { await callDoor("plan.upsert", isNew ? { ...args, start_date: args.renewal_date } : args, { key: `plan:${id}:${hash}` }); out.push(`sent plan ${p.description}`); }
+    await db.update(t.plans).set({ appId: id, appPushHash: hash }).where(eq(t.plans.id, p.id));
+  }
+}
+
 /** The routine. The first run only notes where the change list has got to: history is brought in from the import page, not replayed. */
 export async function syncClientApp(): Promise<string> {
   if (!(await doorConfigured())) return "The client app is not connected";
@@ -195,5 +227,6 @@ export async function syncClientApp(): Promise<string> {
     await setCursor(after);
     if (!p.more) break;
   }
-  return out.length ? `Brought in: ${out.join("; ")}` : "Nothing new in the client app";
+  await pushChanges(out);
+  return out.length ? `Done: ${out.join("; ")}` : "Nothing new in the client app";
 }

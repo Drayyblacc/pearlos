@@ -1,6 +1,7 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
+import { askPlanChange, askPlanCreate, needsApproval, releasePlan } from "@/lib/changes";
 import { and, eq, or, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
@@ -204,11 +205,14 @@ export async function savePlan(fd: FormData) {
   const clientId = str(fd.get("clientId")), amount = toNum(fd.get("amount"));
   if (!clientId || !amount) return;
   const first = toDate(fd.get("nextDate")) ?? new Date();
-  const [p] = await db.insert(t.plans).values({
-    clientId, description: str(fd.get("description")) ?? "Service", amount, quantity: toNum(fd.get("quantity")) ?? 1,
+  const plan = {
+    description: str(fd.get("description")) ?? "Service", amount, quantity: toNum(fd.get("quantity")) ?? 1,
     currency: str(fd.get("currency")) ?? "GBP", interval: fd.get("interval") === "yearly" ? "yearly" : "monthly",
-    nextDate: first, anchorDay: anchorOf(first), leadDays: Math.min(60, Math.max(0, Math.floor(toNum(fd.get("leadDays")) ?? 0))), dueDays: toNum(fd.get("dueDays")) ?? 14,
-  }).returning();
+    leadDays: Math.min(60, Math.max(0, Math.floor(toNum(fd.get("leadDays")) ?? 0))), dueDays: toNum(fd.get("dueDays")) ?? 14,
+  };
+  // a plan raises invoices, so one added by anyone but the owner waits for the owner
+  if (needsApproval(user)) { await askPlanCreate(user, clientId, { ...plan, nextDate: first.toISOString().slice(0, 10) }); redirect("/finance?held=1"); }
+  const [p] = await db.insert(t.plans).values({ clientId, ...plan, nextDate: first, anchorDay: anchorOf(first) }).returning();
   await logActivity({ userId: user.id, action: "create", entity: "plan", entityId: p.id, summary: `${user.name} added a ${p.interval} plan: ${p.description} (${p.currency} ${amount})` });
   revalidatePath("/finance");
 }
@@ -218,7 +222,9 @@ export async function togglePlan(fd: FormData) {
   const id = String(fd.get("id"));
   const [p] = await db.select().from(t.plans).where(eq(t.plans.id, id));
   if (!p) return;
+  if (needsApproval(user)) { await askPlanChange(user, id, fd.get("delete") === "1" ? "delete" : "update", { active: !p.active }); redirect("/finance?held=1"); }
   if (fd.get("delete") === "1") {
+    await releasePlan(p.appId);
     await db.delete(t.plans).where(eq(t.plans.id, id));
     await logActivity({ userId: user.id, action: "delete", entity: "plan", entityId: id, summary: `${user.name} deleted the plan ${p.description}`, meta: { snapshot: p } });
   } else {
@@ -262,6 +268,7 @@ export async function importPlans(_: ImportState, fd: FormData): Promise<ImportS
   });
   const good = rows.filter((r) => !r.problem);
   if (fd.get("confirm") !== "1") return { rows, text };
+  if (needsApproval(user)) return { error: "Only the owner can load many plans at once, because each one raises invoices. Ask the owner to press Confirm, or add them one at a time for approval.", rows, text };
   if (!good.length) return { error: "No row is ready to load.", rows, text };
   const made: string[] = [];
   for (const r of good) {

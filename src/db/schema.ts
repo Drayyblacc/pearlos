@@ -70,6 +70,8 @@ export const clients = pgTable("clients", {
   notes: text("notes"),
   // this client's record in the client app, once the two are joined
   appId: text("app_id"),
+  // fingerprint of what the client app was last sent, so only a real change is sent again
+  appPushHash: text("app_push_hash"),
   ownerId: text("owner_id").references(() => users.id, { onDelete: "set null" }),
   createdAt: created(),
   updatedAt: updated(),
@@ -417,9 +419,31 @@ export const plans = pgTable("plans", {
   active: boolean("active").default(true).notNull(),
   // the care plan in the client app this was brought in from, so it is never brought in twice
   appId: text("app_id"),
+  appPushHash: text("app_push_hash"),
   createdAt: created(),
   updatedAt: updated(),
 });
+
+/**
+ * A change to a client or a plan asked for by someone other than the owner. Nothing changes until the owner approves it.
+ * `before` and `after` hold only the fields involved, so the owner sees exactly what would change.
+ */
+export const changeRequests = pgTable("change_requests", {
+  id: id(),
+  entity: text("entity").notNull(), // client, plan
+  entityId: text("entity_id"), // empty for a plan that does not exist yet
+  op: text("op").notNull(), // update, create, delete
+  clientId: text("client_id").references(() => clients.id, { onDelete: "cascade" }),
+  label: text("label").notNull(), // what it is about, in words, kept so it still reads after the thing is gone
+  before: jsonb("before").$type<Record<string, unknown>>(),
+  after: jsonb("after").$type<Record<string, unknown>>(),
+  status: text("status").default("waiting").notNull(), // waiting, approved, rejected
+  requestedBy: text("requested_by").references(() => users.id, { onDelete: "set null" }),
+  decidedBy: text("decided_by").references(() => users.id, { onDelete: "set null" }),
+  decidedAt: timestamp("decided_at", { withTimezone: true }),
+  note: text("note"),
+  createdAt: created(),
+}, (x) => [index("change_requests_status_idx").on(x.status)]);
 
 /** Background jobs and when they last ran. Their schedules live here so the owner can change them. */
 export const routines = pgTable("routines", {

@@ -14,7 +14,8 @@ import { PageHead, Status } from "@/components/ui";
 import { deleteClient } from "@/actions/crm";
 import { date, money } from "@/lib/format";
 
-export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ held?: string }> }) {
+  const held = (await searchParams).held === "1";
   const user = await requireUser("clients");
   const { id } = await params;
   const [c] = await db.select().from(t.clients).where(eq(t.clients.id, id));
@@ -38,6 +39,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
           <form action={deleteClient}><input type="hidden" name="id" value={c.id} /><button className="btn danger sm"><Trash2 /> Delete</button></form>
         )}
       </PageHead>
+      {held && <div className="flash ok" style={{ marginBottom: 16 }}>Your change has been sent to the owner. Nothing has changed yet: it takes effect when the owner approves it. You can follow it under Approvals.</div>}
       <div className="grid g2">
         <div className="card"><div className="card-head"><span className="h2">Details</span></div><ClientForm c={c} /></div>
         <div className="stack">

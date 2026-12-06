@@ -51,6 +51,8 @@ Rules for every job:
   - Every call writes one row to integration.calls: at, job, ok, error code, milliseconds, and ids touched. Never arguments, never content. Prune after 180 days.
   - Limit 120 calls a minute in total. Body limit 12 MB; tell me if the platform's real limit is lower.
   - Unknown fields in args are refused, not ignored.
+  - In client.upsert and plan.upsert, a field left out of args is left exactly as it is. A field sent as null is cleared. Pearl OS sends only the fields it keeps, so the app's other fields (website, notes, services, hours) must survive an update. When a row is being created, a missing optional field takes its default.
+  - plan.upsert with only { id, status } must work: Pearl OS uses it to mark a plan cancelled when it is deleted there.
 
 ==================================================================
 2. STAGE ONE: READ, CLIENTS, PLANS, DOCUMENTS, INVOICES
