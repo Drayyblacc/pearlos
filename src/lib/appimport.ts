@@ -3,7 +3,7 @@
 
 export type AppClient = { id: string; name: string; contact_name: string | null; contact_email: string | null; contact_phone: string | null; website: string | null; notes: string | null; status: string; external_ref: string | null };
 export type AppMember = { client_id: string; profile_id: string; is_primary: boolean };
-export type AppProfile = { id: string; email: string; full_name: string; role: string; phone: string | null; is_active: boolean };
+export type AppProfile = { id: string; email: string; full_name: string; role: string; phone: string | null; is_active: boolean; job_title?: string | null; is_owner?: boolean };
 export type AppRetainer = { id: string; client_id: string; plan_name: string; amount: number | string; billing_interval: string; status: string; renewal_date: string; currency?: string | null; services?: string | null };
 export type PearlClient = { id: string; name: string; company: string | null; email: string | null; appId: string | null };
 
@@ -76,4 +76,42 @@ export function planPlans(retainers: AppRetainer[], have: Set<string>, today = n
     const notes = [r.status === "paused" ? "paused in the client app" : "", base.nextDate < now ? "its renewal date has passed, so set the right date before switching it on" : ""].filter(Boolean);
     return { ...base, action: "create" as const, why: `Comes in switched off${notes.length ? `; ${notes.join("; ")}` : ""}`, pick: true };
   });
+}
+
+export type PearlUser = { id: string; email: string; name: string; active: boolean };
+export type StaffStep = {
+  appId: string; name: string; email: string; jobTitle: string | null; appRole: string;
+  /** have: this email already signs in to Pearl OS. create: make an account. skip: cannot be brought in, see why. */
+  action: "have" | "create" | "skip";
+  why: string;
+  pick: boolean;
+};
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/**
+ * One step per member of staff in the client app: everyone whose login there is not a client login. Matched to
+ * Pearl OS accounts by email address only, case ignored. The app's own login for Pearl OS, people switched off in
+ * the app, and a second profile with an email already seen are never brought in. Passwords are not part of this at
+ * all: the door does not hand them over, and each person chooses their own.
+ */
+export function planStaff(profiles: AppProfile[], users: PearlUser[]): StaffStep[] {
+  const mine = new Map(users.map((u) => [key(u.email), u]));
+  const seen = new Set<string>();
+  const steps: StaffStep[] = [];
+  for (const p of [...profiles].sort((a, b) => key(a.full_name).localeCompare(key(b.full_name)))) {
+    if (p.role === "client") continue;
+    const email = key(p.email), name = (p.full_name ?? "").trim() || email;
+    // the profile the app writes Pearl OS's own messages under is not a person
+    if (/^pearl[-_. ]?os@/.test(email) || key(p.full_name) === "pearl os") continue;
+    const base = { appId: p.id, name, email, jobTitle: p.job_title?.trim() || null, appRole: p.role };
+    const has = mine.get(email);
+    if (has) steps.push({ ...base, action: "have", why: has.active ? `Already signs in here as ${has.name}` : `Has an account here that is suspended: ${has.name}`, pick: false });
+    else if (!p.is_active) steps.push({ ...base, action: "skip", why: "Switched off in the client app", pick: false });
+    else if (!EMAIL.test(email) || email.length > 254) steps.push({ ...base, action: "skip", why: "No usable email address", pick: false });
+    else if (seen.has(email)) steps.push({ ...base, action: "skip", why: "A second login with the same email address", pick: false });
+    else steps.push({ ...base, action: "create", why: "New account, as a member", pick: true });
+    seen.add(email);
+  }
+  return steps;
 }

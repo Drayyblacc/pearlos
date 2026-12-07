@@ -43,7 +43,7 @@ export async function requestReset(_: ResetState, fd: FormData): Promise<ResetSt
     const link = `${process.env.APP_URL}/reset?token=${token}`;
     const text = `Hello ${user.name},\n\nSomeone asked to reset the password for your ${APP_NAME} account. If that was you, open this link and choose a new password:\n\n${link}\n\nThe link works once and stops working after ${LINK_MINUTES} minutes.\n\nIf you did not ask for this, ignore this email. Your password stays as it is.`;
     // not waited for: an address with an account must not take visibly longer to answer than one without
-    void sendMail(sender, { to: user.email, subject: `[${APP_NAME}] Reset your password`, text }, { keepCopy: false, signature: null })
+    void sendMail(sender, { to: user.email, subject: `[${APP_NAME}] Reset your password`, text }, { keepCopy: false, signature: null, fromName: APP_NAME })
       .catch((e) => logActivity({ action: "update", entity: "auth", entityId: email, summary: `The reset email to ${email.slice(0, 120)} could not be sent: ${(e as Error).message.slice(0, 200)}`, actorType: "SYSTEM" }).catch(() => {}));
   }
   return { ok: SENT };

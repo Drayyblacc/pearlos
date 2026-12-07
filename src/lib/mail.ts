@@ -289,8 +289,9 @@ const QUOTE_AT = /\n\s*On .{4,120} wrote:\n/;
  * signature: leave out for the mailbox's own, null for none, or a chosen one.
  * trackFor: the person who asked to be told when this email is opened. Ignored until a public address is set.
  * An email goes out as plain words unless something in it needs more: formatting typed in the message, a designed signature, or the opened marker.
+ * fromName: the name shown as sender. Left out, it is the mailbox's own label. Emails Pearl OS writes itself (alerts, password links) give its name here, so they never look like a person wrote them.
  */
-export async function sendMail(a: MailAccount, msg: Outgoing, opts: { keepCopy?: boolean; signature?: Sig | null; trackFor?: string } = {}) {
+export async function sendMail(a: MailAccount, msg: Outgoing, opts: { keepCopy?: boolean; signature?: Sig | null; trackFor?: string; fromName?: string } = {}) {
   const sig = opts.signature === undefined ? await defaultSignature(a) : opts.signature;
   const text = withSignature(sig?.text, msg.text);
   const tracking = opts.trackFor ? await startTracking(a.id, opts.trackFor, msg.to, msg.subject) : null;
@@ -306,7 +307,7 @@ export async function sendMail(a: MailAccount, msg: Outgoing, opts: { keepCopy?:
     }
   }
   const { html: _drop, ...rest } = msg; void _drop;
-  const mail = { from: `${a.label} <${a.email}>`, ...rest, text, ...(inner ? { html: wrapEmail(inner), attachDataUrls: true } : {}) };
+  const mail = { from: { name: (opts.fromName ?? a.label).replace(/[\r\n]+/g, " ").slice(0, 120), address: a.email }, ...rest, text, ...(inner ? { html: wrapEmail(inner), attachDataUrls: true } : {}) };
   // each send is given its own list of files: turning the pictures inside a message into attached ones adds to that list, and the Sent copy must not get them twice
   const files = () => [...(mail.attachments ?? [])];
   const info = await (await smtp(a)).sendMail({ ...mail, attachments: files(), ...(tracking && inner ? { html: wrapEmail(inner, tracking.pixel) } : {}) });

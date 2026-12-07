@@ -5,6 +5,7 @@ import { getSecret } from "./secrets";
 import { getSettings } from "./settings";
 import { sendMail } from "./mail";
 import { logActivity } from "./log";
+import { APP_NAME } from "./brand";
 
 export type Channel = "telegram" | "whatsapp" | "email";
 
@@ -47,7 +48,7 @@ async function email(subject: string, text: string) {
   if (!s.alerts.emailTo) throw new Error("Enter the address alerts should go to in Settings, Alerts");
   const acc = await alertSender();
   if (!acc) throw new Error("No mailbox is connected to send alerts from. Add one in Inbox, Mail accounts");
-  await sendMail(acc, { to: s.alerts.emailTo, subject: `[Pearl OS] ${subject}`, text: `${text}\n\nSent automatically by Pearl OS.` }, { keepCopy: false, signature: null });
+  await sendMail(acc, { to: s.alerts.emailTo, subject: `[Pearl OS] ${subject}`, text: `${text}\n\nSent automatically by Pearl OS.` }, { keepCopy: false, signature: null, fromName: APP_NAME });
 }
 
 /** Sends an alert to every channel switched on in Settings. Failures are logged, never thrown, so one broken channel cannot stop a routine. */

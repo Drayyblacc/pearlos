@@ -1,4 +1,5 @@
 import { requireUser } from "@/lib/auth";
+import { APP_NAME } from "@/lib/brand";
 import { DEFAULT_BASE_RATES, baseRatesText } from "@/lib/latepay";
 import { getSettings } from "@/lib/settings";
 import { saveSettingsAction } from "@/actions/settings";
@@ -169,6 +170,7 @@ export default async function SettingsPage() {
               </select>
             </Field>
           </div>
+          <p className="faint" style={{ fontSize: 12.5 }}>Alerts, password links and welcome emails show {APP_NAME} as the sender, whichever mailbox carries them. To give them an address of their own, connect a mailbox kept for this in Inbox, Mail accounts, then choose it here.</p>
           {boxes.length === 0 && <p className="faint" style={{ fontSize: 12.5 }}>No mailbox is connected yet, so email alerts cannot be sent. Add one in Inbox, Mail accounts. After that alerts go out by themselves.</p>}
           <div className="row" style={{ marginTop: 12 }}><TestAlert /></div>
         </div>

@@ -5,6 +5,8 @@ import { requireUser } from "@/lib/auth";
 import { PageHead, Status } from "@/components/ui";
 import { InviteForm } from "@/components/TeamForms";
 import { ago } from "@/lib/format";
+import { doorConfigured } from "@/lib/door";
+import { StaffImportForm } from "@/components/StaffImport";
 
 export default async function Team() {
   const user = await requireUser("team");
@@ -13,6 +15,7 @@ export default async function Team() {
     spend: sql<number>`(select coalesce(sum(m.cost_usd),0)::float from messages m join conversations c on c.id = m.conversation_id where m.role = 'assistant' and coalesce(m.author_id, c.user_id) = "users"."id" and m.created_at >= date_trunc('month', now()))`,
     actions: sql<number>`(select count(*)::int from activity_log a where a.user_id = "users"."id" and a.created_at > now() - interval '7 days')`,
   }).from(t.users).orderBy(asc(t.users.createdAt));
+  const fromApp = user.role === "OWNER" && (await doorConfigured());
   return (
     <>
       <PageHead eyebrow="Control" title="Team" sub="Who can sign in, what they can open, and what they spend on AI." />
@@ -35,6 +38,13 @@ export default async function Team() {
         </table>
       </div>
       <div className="card"><div className="card-head"><span className="h2">Add a team member</span></div><InviteForm isOwner={user.role === "OWNER"} /></div>
+      {fromApp && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="card-head"><span className="h2">Bring staff in from the client app</span></div>
+          <p className="muted" style={{ marginTop: 0 }}>Reads who has a staff login in the client app and shows them before anything is made. Using the same email address in both is what lets a reply approved here appear in the app under the right person.</p>
+          <StaffImportForm />
+        </div>
+      )}
     </>
   );
 }

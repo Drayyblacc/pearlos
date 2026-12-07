@@ -47,3 +47,4 @@ backups/
 .move/
 *.tgz
 .claude/
+__pycache__/

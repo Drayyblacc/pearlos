@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer, type PearlClient } from "./appimport";
+import { planClients, planPlans, planStaff, type AppClient, type AppMember, type AppProfile, type AppRetainer, type PearlClient } from "./appimport";
 
 const c = (o: Partial<AppClient> & { id: string; name: string }): AppClient => ({ contact_name: null, contact_email: null, contact_phone: null, website: null, notes: null, status: "active", external_ref: null, ...o });
 const p = (id: string, email: string, full_name: string, o: Partial<AppProfile> = {}): AppProfile => ({ id, email, full_name, role: "client", phone: null, is_active: true, ...o });
@@ -56,4 +56,24 @@ describe("bringing in care plans", () => {
   });
   it("never brings the same plan in twice", () => { expect(planPlans([r({})], new Set(["r1"]), today)[0]).toMatchObject({ action: "have", pick: false }); });
   it("warns when the renewal date has already passed", () => { expect(planPlans([r({ renewal_date: "2026-11-01" })], new Set(), today)[0].why).toContain("renewal date has passed"); });
+});
+
+describe("bringing staff in", () => {
+  const users = [{ id: "u1", email: "Dereck@us.example", name: "Dereck", active: true }, { id: "u2", email: "old@us.example", name: "Old Hand", active: false }];
+  const staff = (id: string, email: string, full_name: string, o: Partial<AppProfile> = {}) => p(id, email, full_name, { role: "staff", ...o });
+
+  it("offers an account to staff who do not sign in here yet, and never to a client login", () => {
+    const steps = planStaff([staff("s1", "New@us.example", "New Person", { job_title: " Developer " }), p("c1", "ann@acme.example", "Ann Reed")], users);
+    expect(steps).toEqual([{ appId: "s1", name: "New Person", email: "new@us.example", jobTitle: "Developer", appRole: "staff", action: "create", why: "New account, as a member", pick: true }]);
+  });
+  it("matches by email whatever the capitals, and says when the account here is suspended", () => {
+    const steps = planStaff([staff("s1", "dereck@US.example", "Dereck Y", { role: "admin", is_owner: true }), staff("s2", "old@us.example", "Old Hand")], users);
+    expect(steps.map((s) => [s.action, s.why])).toEqual([["have", "Already signs in here as Dereck"], ["have", "Has an account here that is suspended: Old Hand"]]);
+    expect(steps.every((s) => !s.pick)).toBe(true);
+  });
+  it("leaves out the app's own Pearl OS login, people switched off, bad addresses and a repeated address", () => {
+    const steps = planStaff([staff("s0", "pearl-os@us.example", "Pearl OS"), staff("s00", "bot@us.example", "pearl  OS"), staff("s1", "gone@us.example", "Gone", { is_active: false }), staff("s2", "not an email", "Odd"), staff("s3", "twin@us.example", "A Twin"), staff("s4", "TWIN@us.example", "B Twin")], users);
+    expect(steps.map((s) => [s.name, s.action])).toEqual([["A Twin", "create"], ["B Twin", "skip"], ["Gone", "skip"], ["Odd", "skip"]]);
+    expect(steps.find((s) => s.name === "B Twin")?.why).toBe("A second login with the same email address");
+  });
 });

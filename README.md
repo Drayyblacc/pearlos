@@ -247,6 +247,18 @@ On an invoice, each line has a heading printed in bold, an optional smaller line
 
 The sign in page has a Forgot your password link. It emails a link that works once and for 30 minutes, sent from the mailbox chosen for alerts in Settings (otherwise the first business mailbox). The page answers the same way whether or not the address has an account. Setting a new password signs that person out everywhere and leaves two step sign in switched on. With no mailbox connected the link cannot be sent, and the reset tool on the server is the way in: `node scripts/reset-password.mjs you@example.com`.
 
+## Emails Pearl OS writes itself
+
+Alerts, password links and welcome emails show Pearl OS as the sender, not the name on the mailbox that carries them. Emails a person writes or approves still show the mailbox's own name. To give the automatic ones an address of their own, connect a mailbox kept for the purpose under Inbox, Mail accounts, and choose it under Settings, Alerts, Send email alerts from.
+
+## Bringing staff in from the client app
+
+Team, Bring staff in from the client app (owner only, shown once the client app is connected). It reads the staff logins in the app and shows them before anything is made: who already signs in here (matched by email address), who would get a new account, and who is left out and why. Each person ticked gets an account as a member with the usual starting areas, and an email with a link to choose their own password. The link works once and lasts seven days. Passwords are never copied from the app: the door does not hand them over. Client logins and the app's own Pearl OS login are never offered. Using the same email address in both places is also what lets a reply approved here appear in the app under the right person.
+
+## A name of your own, still private
+
+`sh scripts/owndomain.sh setup pearl.example.co.uk` puts Pearl OS on your own name with a real certificate while it stays reachable only over Tailscale. It is for the Linux host with the domain's DNS at 20i. Because the computer cannot be reached from the internet, the certificate is proved through the DNS: `scripts/dnsproof.py` places one TXT record through the 20i API and removes it afterwards. It never touches any other record. The script first runs a trial with a harmless test record, then asks Let's Encrypt for the certificate, puts Caddy in front of Pearl OS on port 443, and moves the Tailscale address to port 8443 as a spare way in. If the last check fails it puts everything back. Renewal is automatic. The 20i key is kept in `/etc/pearlos/20i.key`, readable by root only. Two things are then done by hand: the DNS record for the name is pointed at the computer's Tailscale address (an A record, no AAAA), and `sh scripts/server.sh address https://pearl.example.co.uk` tells Pearl OS its address. `sh scripts/owndomain.sh undo` goes back.
+
 ## Billing that runs itself
 
 **Plans.** Finance lists every repeat service. Each plan raises its own invoice in the house design when its date comes and the email waits in Approvals. A plan can be invoiced a set number of days before its period starts, for work billed in advance. A plan that starts on the last day of a month stays at month end. Load many moves existing clients in at once from rows copied out of a spreadsheet: it shows what would be made first, creates clients that are missing, and leaves out any row whose period has already started.

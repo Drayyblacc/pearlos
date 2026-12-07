@@ -2,9 +2,13 @@ import "server-only";
 import { eq, isNotNull } from "drizzle-orm";
 import { db, t } from "@/db";
 import { callDoor, DoorError } from "./door";
-import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer, type ClientStep, type PlanStep } from "./appimport";
+import { planClients, planPlans, planStaff, type StaffStep, type AppClient, type AppMember, type AppProfile, type AppRetainer, type ClientStep, type PlanStep } from "./appimport";
 import { anchorOf } from "./invoicefmt";
 import { bringOpenQueries } from "./appevents";
+import { randomBytes } from "node:crypto";
+import { hashPassword } from "./auth";
+import { logActivity } from "./log";
+import { sendWelcomeLink, welcomeReady } from "./welcome";
 
 /** Every row of one table the door lets Pearl OS read, a page at a time. */
 async function listAll<T>(table: string): Promise<T[]> {
@@ -76,5 +80,36 @@ export async function applyImport(clientIds: string[], planIds: string[], userId
   }
   // queries already open for the clients just joined go into Approvals
   await bringOpenQueries().catch((e) => done.problems.push(`Open queries were not read: ${(e as Error).message}`));
+  return done;
+}
+
+/** Staff in the client app set against who signs in to Pearl OS. Reads only. */
+export async function previewStaff(): Promise<StaffStep[]> {
+  const profiles = await listAll<AppProfile>("profiles");
+  const users = await db.select({ id: t.users.id, email: t.users.email, name: t.users.name, active: t.users.active }).from(t.users);
+  return planStaff(profiles, users);
+}
+
+/**
+ * Makes an account for each ticked member of staff. Everyone comes in as a member with the usual starting areas;
+ * the owner widens that on the Team page. No password is copied or shown: the account is given one nobody knows,
+ * and the person chooses their own from an emailed link. Worked out again here so a stale page cannot act.
+ */
+export async function applyStaff(ids: string[], actor: { id: string; name: string }, emailLinks: boolean) {
+  const want = new Set(ids);
+  const steps = (await previewStaff()).filter((s) => s.action === "create" && want.has(s.appId));
+  const canEmail = emailLinks && (await welcomeReady());
+  const done = { created: [] as string[], emailed: 0, notEmailed: [] as string[], problems: [] as string[], canEmail };
+  for (const s of steps) {
+    let user: { id: string; name: string; email: string };
+    try {
+      [user] = await db.insert(t.users).values({ name: s.name.slice(0, 120), email: s.email, role: "MEMBER", passwordHash: await hashPassword(randomBytes(32).toString("base64url")) }).returning({ id: t.users.id, name: t.users.name, email: t.users.email });
+      await logActivity({ userId: actor.id, action: "create", entity: "user", entityId: user.id, summary: `${actor.name} added ${user.name} as member, brought in from the client app` });
+      done.created.push(user.name);
+    } catch (e) { done.problems.push(`${s.name}: ${(e as Error).message.slice(0, 120)}`); continue; }
+    if (!canEmail) { done.notEmailed.push(user.name); continue; }
+    try { await sendWelcomeLink(user, actor.name); done.emailed++; }
+    catch (e) { done.notEmailed.push(user.name); done.problems.push(`${user.name} has an account, but the email did not send: ${(e as Error).message.slice(0, 120)}`); }
+  }
   return done;
 }
