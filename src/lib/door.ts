@@ -22,7 +22,8 @@ export async function callDoor<T = Record<string, unknown>>(job: string, args: R
   const url = await getSecret("PEARL_DOOR_URL"), secret = await getSecret("PEARL_DOOR_SECRET");
   if (!url || !secret) throw new DoorError("not_connected", "The client app is not connected. Add the door address and secret in Settings, Connections.");
   if (secret.length < 32) throw new DoorError("not_connected", "The door secret is shorter than 32 characters. Create a longer one and set it in both places.");
-  const body = JSON.stringify({ job, args, ...(opts.silent ? { silent: true } : {}), ...(opts.key ? { idempotency_key: opts.key } : {}) });
+  // "silent" is always sent, as every example from the door shows it
+  const body = JSON.stringify({ job, args, silent: !!opts.silent, ...(opts.key ? { idempotency_key: opts.key } : {}) });
   let res: Response;
   try { res = await safeFetch(url, { method: "POST", headers: doorHeaders(secret, body), body, signal: AbortSignal.timeout(30_000) }, 0); }
   catch (e) { throw new DoorError("unreachable", `The client app could not be reached: ${(e as Error).message}`); }
