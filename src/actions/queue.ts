@@ -9,7 +9,7 @@ import { getSettings } from "@/lib/settings";
 import { canUseMailbox, queueVisibleTo, sendMail } from "@/lib/mail";
 import type { User } from "@/db/schema";
 import { triage } from "@/lib/agent/inbox";
-import { callDoor } from "@/lib/door";
+import { callDoor, DoorError } from "@/lib/door";
 import { runRoutine } from "@/lib/routines";
 import { str } from "@/lib/format";
 import { blocked, ensureDeal, onOutbound } from "@/lib/sales";
@@ -45,6 +45,14 @@ export async function approveAndSend(_: QState, fd: FormData): Promise<QState> {
       if (item.source === "app_query") await callDoor("query.reply", { query_id: item.inReplyTo, body: text, visible_to_client: true, ...who }, { key: `queue:${item.id}` });
       else await callDoor("message.send", { conversation_id: item.inReplyTo, body: text, ...who }, { key: `queue:${item.id}` });
     } catch (e) {
+      // the app refuses the same reply sent again with different words. That only happens when an earlier press did
+      // reach the app although Pearl OS never heard back, so the reply is there already, with its earlier wording
+      if (e instanceof DoorError && e.code === "conflict") {
+        await db.update(t.queueItems).set({ status: "sent", handledBy: user.id, handledAt: new Date(), error: "Posted earlier with its first wording. The later edit was not posted." }).where(eq(t.queueItems.id, item.id));
+        await logActivity({ userId: user.id, action: "create", entity: "email", entityId: item.id, summary: `${user.name}'s reply to ${item.fromName ?? "a client"} had already been posted in the client app; a later edit was not posted` });
+        revalidatePath("/queue");
+        return { error: "This reply had already been posted in the client app with its earlier wording, so your edit was not posted. Open the client app to check what the client sees, and post a correction there if needed." };
+      }
       await db.update(t.queueItems).set({ error: `Not posted: ${(e as Error).message}` }).where(eq(t.queueItems.id, item.id));
       return { error: `Not posted: ${(e as Error).message}` };
     }

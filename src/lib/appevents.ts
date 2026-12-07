@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNotNull, like } from "drizzle-orm";
 import { db, t } from "@/db";
-import { callDoor, doorConfigured } from "./door";
+import { callDoor, doorConfigured, DoorError } from "./door";
 import { safeFetch } from "./netguard";
 import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer } from "./appimport";
 import { anchorOf } from "./invoicefmt";
@@ -188,12 +188,20 @@ async function pushChanges(out: string[]) {
   for (const p of await db.select().from(t.plans)) {
     const clientApp = appOf.get(p.clientId);
     if (!clientApp || (!p.active && !p.appId)) continue; // a plan never switched on and never in the app stays here
-    const isNew = !p.appId, id = p.appId ?? randomUUID();
+    // a plan made here gets its id for the app before anything is sent, and keeps it, so a retry after a
+    // timeout sends the same plan again and can never make a second one in the app
+    const creating = !p.appId || p.appPushHash === "pending", id = p.appId ?? randomUUID();
+    if (!p.appId) await db.update(t.plans).set({ appId: id, appPushHash: "pending" }).where(eq(t.plans.id, p.id));
     const args = { id, client_id: clientApp, plan_name: p.description, amount: Math.round(p.amount * p.quantity * 100) / 100, currency: p.currency, billing_interval: p.interval === "yearly" ? "annual" : "monthly", status: p.active ? "active" : "paused", renewal_date: p.nextDate.toISOString().slice(0, 10) };
     const hash = fingerprint(args);
     if (hash === p.appPushHash) continue;
     // a plan brought in from the app and not yet touched is left alone; the app takes it as managed here once it is switched on or changed
-    if (isNew || p.appPushHash) { await callDoor("plan.upsert", isNew ? { ...args, start_date: args.renewal_date } : args, { key: `plan:${id}:${hash}` }); out.push(`sent plan ${p.description}`); }
+    if (creating) {
+      // if an earlier try did reach the app and the plan has been edited since, the app refuses the repeat: send it as a change instead
+      try { await callDoor("plan.upsert", { ...args, start_date: args.renewal_date }, { key: `plan:${id}:create` }); }
+      catch (e) { if (!(e instanceof DoorError) || e.code !== "conflict") throw e; await callDoor("plan.upsert", args, { key: `plan:${id}:${hash}` }); }
+      out.push(`sent plan ${p.description}`);
+    } else if (p.appPushHash) { await callDoor("plan.upsert", args, { key: `plan:${id}:${hash}` }); out.push(`sent plan ${p.description}`); }
     await db.update(t.plans).set({ appId: id, appPushHash: hash }).where(eq(t.plans.id, p.id));
   }
 }
