@@ -196,6 +196,8 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
     return { error: "Unknown connection." };
   } catch (e) {
     const msg = (e as Error).message;
+    // the door's own messages already say what went wrong and where
+    if (which === "clientapp") return { error: msg };
     return { error: which === "ollama" ? "Local AI is not reachable. Open the Ollama app on this computer and try again." : `Could not reach the service: ${msg}` };
   }
 }

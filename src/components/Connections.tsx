@@ -1,5 +1,5 @@
 "use client";
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { PlugZap, Save } from "lucide-react";
 import { saveConnections, testConnection, testAlerts, type ConnState } from "@/actions/settings";
 
@@ -8,12 +8,22 @@ type Group = { id: string; title: string; note: string; fields: Field[] };
 
 function TestButton({ which }: { which: string }) {
   const [state, action, pending] = useActionState<ConnState, FormData>(testConnection, undefined);
+  const [unsaved, setUnsaved] = useState(false);
+  // Test reads what is saved, not what is typed. Something typed in this card and not saved yet is caught here, so a new key is never "tested" as the old one
+  const check = (e: React.MouseEvent<HTMLButtonElement>) => {
+    const typed = [...(e.currentTarget.closest(".card")?.querySelectorAll<HTMLInputElement>("input.input") ?? [])].some((i) => i.value.trim() !== "");
+    setUnsaved(typed);
+    if (typed) e.preventDefault();
+  };
   return (
     <form action={action} className="row wrap" style={{ gap: 8 }}>
       <input type="hidden" name="which" value={which} />
-      <button className="btn sm" disabled={pending}><PlugZap /> {pending ? "Testing..." : "Test"}</button>
-      {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}
-      {state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}
+      <button form="connections" className="btn sm primary"><Save /> Save</button>
+      <button className="btn sm" disabled={pending} onClick={check}><PlugZap /> {pending ? "Testing..." : "Test"}</button>
+      {unsaved ? <span style={{ color: "var(--amber)", fontSize: 12.5 }}>What you typed here is not saved yet. Press Save first, then Test.</span> : <>
+        {state?.ok && <span style={{ color: "var(--green)", fontSize: 12.5 }}>{state.ok}</span>}
+        {state?.error && <span style={{ color: "var(--amber)", fontSize: 12.5 }}>{state.error}</span>}
+      </>}
     </form>
   );
 }
@@ -51,7 +61,7 @@ export function Connections({ groups }: { groups: Group[] }) {
         })}
       </div>
       <div><button form="connections" className="btn primary" disabled={pending}><Save /> {pending ? "Saving..." : "Save connections"}</button></div>
-      <p className="faint" style={{ margin: 0 }}>Keys are encrypted before they are stored and are never shown again in full. Changes are recorded in the activity log without the key itself.</p>
+      <p className="faint" style={{ margin: 0 }}>Every Save button here saves all the boxes in this section. The Save settings button further down the page does not save these. Keys are encrypted before they are stored and are never shown again in full. Changes are recorded in the activity log without the key itself.</p>
     </div>
   );
 }
