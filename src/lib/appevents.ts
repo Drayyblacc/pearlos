@@ -2,7 +2,7 @@ import "server-only";
 import { createHash, randomUUID } from "node:crypto";
 import { and, eq, isNotNull, like } from "drizzle-orm";
 import { db, t } from "@/db";
-import { callDoor, doorConfigured, DoorError } from "./door";
+import { callDoor, doorConfigured, DoorError, reusedKey } from "./door";
 import { safeFetch } from "./netguard";
 import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer } from "./appimport";
 import { anchorOf } from "./invoicefmt";
@@ -178,13 +178,21 @@ const fingerprint = (v: unknown) => createHash("sha1").update(JSON.stringify(v))
 async function pushChanges(out: string[]) {
   const clients = await db.select().from(t.clients).where(isNotNull(t.clients.appId));
   for (const c of clients) {
-    // the app clears a field sent as empty. A detail Pearl OS does not hold is left out, so the app keeps its own
-    const args = Object.fromEntries(Object.entries({ external_ref: c.id, name: c.company || c.name, contact_name: c.name, contact_email: c.email, contact_phone: c.phone, status: c.status === "past" ? "archived" : "active" }).filter(([, v]) => v !== null && v !== ""));
-    const hash = fingerprint(args);
-    if (hash === c.appPushHash) continue;
+    // A detail Pearl OS does not hold is left out, so the app keeps its own. A detail Pearl OS did hold and has since
+    // had removed is sent as empty, so the removal shows in the app too. What was last sent is kept to tell the two apart.
+    const now: Record<string, string> = Object.fromEntries(Object.entries({ external_ref: c.id, name: c.company || c.name, contact_name: c.name, contact_email: c.email ?? "", contact_phone: c.phone ?? "", status: c.status === "past" ? "archived" : "active" }).filter(([, v]) => v !== ""));
+    const text = JSON.stringify(now);
+    if (text === c.appPushHash) continue;
     // the first time a joined client is seen, the app already has these details: note them and send nothing
-    if (c.appPushHash) { await callDoor("client.upsert", args, { key: `client:${c.id}:${hash}` }); out.push(`sent changes to ${c.company || c.name}`); }
-    await db.update(t.clients).set({ appPushHash: hash }).where(eq(t.clients.id, c.id));
+    if (c.appPushHash) {
+      let last: Record<string, unknown> = {};
+      try { const v: unknown = JSON.parse(c.appPushHash); if (v && typeof v === "object") last = v as Record<string, unknown>; } catch { /* an older note of what was sent: nothing to compare with */ }
+      const removed = ["contact_email", "contact_phone"].filter((k) => k in last && !(k in now));
+      const args = { ...now, ...Object.fromEntries(removed.map((k) => [k, null])) };
+      await callDoor("client.upsert", args, { key: `client:${c.id}:${fingerprint(args)}` });
+      out.push(`sent changes to ${c.company || c.name}`);
+    }
+    await db.update(t.clients).set({ appPushHash: text }).where(eq(t.clients.id, c.id));
   }
   const appOf = new Map(clients.map((c) => [c.id, c.appId as string]));
   for (const p of await db.select().from(t.plans)) {
@@ -201,7 +209,7 @@ async function pushChanges(out: string[]) {
     if (creating) {
       // if an earlier try did reach the app and the plan has been edited since, the app refuses the repeat: send it as a change instead
       try { await callDoor("plan.upsert", { ...args, start_date: args.renewal_date }, { key: `plan:${id}:create` }); }
-      catch (e) { if (!(e instanceof DoorError) || e.code !== "conflict") throw e; await callDoor("plan.upsert", args, { key: `plan:${id}:${hash}` }); }
+      catch (e) { if (!(e instanceof DoorError) || !reusedKey(e)) throw e; await callDoor("plan.upsert", args, { key: `plan:${id}:${hash}` }); }
       out.push(`sent plan ${p.description}`);
     } else if (p.appPushHash) { await callDoor("plan.upsert", args, { key: `plan:${id}:${hash}` }); out.push(`sent plan ${p.description}`); }
     await db.update(t.plans).set({ appId: id, appPushHash: hash }).where(eq(t.plans.id, p.id));

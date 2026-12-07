@@ -10,6 +10,12 @@ export class DoorError extends Error {
   constructor(public code: string, message: string, public status = 0) { super(message); }
 }
 
+/**
+ * True only when the app refused a call because its key was already used for a different call. That is the one
+ * refusal which means an earlier call under that key did land. Every other conflict means nothing was done.
+ */
+export const reusedKey = (e: unknown) => e instanceof DoorError && e.code === "conflict" && /idempotency_key was already used/i.test(e.message);
+
 export async function doorConfigured() {
   return !!(await getSecret("PEARL_DOOR_URL")) && !!(await getSecret("PEARL_DOOR_SECRET"));
 }

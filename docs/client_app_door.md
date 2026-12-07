@@ -202,7 +202,8 @@ The door was built to this contract with these agreed differences. Pearl OS is w
 
   - schema_version is the live number, not 95.
   - A repeated idempotency_key with the same call returns the first answer. The same key with a different call is refused as conflict.
-  - In client.upsert and plan.upsert a field left out is unchanged and a field sent as null is cleared. Pearl OS never sends null: it leaves out what it does not hold.
+  - In client.upsert and plan.upsert a field left out is unchanged and a field sent as null is cleared. Pearl OS leaves out a detail it does not hold, and sends null only for a contact email or phone it did hold and has since had removed.
+  - Only ok true means done. A conflict means nothing was done, with one exception Pearl OS relies on: "That idempotency_key was already used for a different call" means an earlier call under that key did land.
   - rows.list needs "after" on every call: null for the first page, then the "next" value unchanged.
   - A signature made through a link has no signer_email and may have no ip. Pearl OS records the address the link was sent to.
   - agreement.offer answers { id, status, created, link_url }. The link is shown in that answer only. agreement.link makes a new link and kills the old one.
