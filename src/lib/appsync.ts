@@ -52,7 +52,7 @@ export async function applyImport(clientIds: string[], planIds: string[], userId
         if (cur && ((!cur.email && c.contact.email) || (!cur.phone && c.contact.phone))) await db.update(t.clients).set({ email: cur.email || c.contact.email, phone: cur.phone || c.contact.phone }).where(eq(t.clients.id, pearlId));
       }
       if (!pearlId) continue;
-      try { await callDoor("client.link", { id: c.appId, external_ref: pearlId }, { key: `client:${pearlId}:link` }); }
+      try { if (!c.known) await callDoor("client.link", { id: c.appId, external_ref: pearlId }, { key: `client:${pearlId}:link` }); }
       catch (e) {
         // a client made a moment ago and then refused by the app is taken back out, so a retry does not make a second one
         if (c.action === "create") await db.delete(t.clients).where(eq(t.clients.id, pearlId));

@@ -50,7 +50,7 @@ export async function offerAgreement(id: string) {
   if (a.status !== "draft") throw new Error("Only a draft can be offered.");
   const appId = await ensureAppClient(a.clientId);
   // the app tells nobody: the one message the client gets is the email below, which a person approves
-  const r = await callDoor<{ id: string; link_url: string | null }>("agreement.offer", { external_ref: a.id, client_id: appId, title: a.title, summary: a.summary, pdf_base64: a.pdf, signer_email: a.signerEmail, expires_at: null, make_link: true, notify: false }, { key: `agreement:${a.id}:offer` });
+  const r = await callDoor<{ id: string; link_url: string | null }>("agreement.offer", { external_ref: a.id, client_id: appId, title: a.title, pdf_base64: a.pdf, make_link: true, notify: false, ...(a.summary ? { summary: a.summary } : {}), ...(a.signerEmail ? { signer_email: a.signerEmail } : {}) }, { key: `agreement:${a.id}:offer` });
   await db.update(t.agreements).set({ status: "offered", remoteId: r.id, linkUrl: r.link_url, offeredAt: new Date(), lastError: null }).where(eq(t.agreements.id, id));
   const [c] = await db.select().from(t.clients).where(eq(t.clients.id, a.clientId));
   const to = a.signerEmail || c?.email;
@@ -89,7 +89,7 @@ export async function completeAgreement(id: string, sig: SignatureRecord) {
   const s = await getSettings();
   const original = Buffer.from(a.pdf, "base64");
   const who = client.company || client.name;
-  const signed = Buffer.from(await buildSignedCopy(original, { title: a.title, client: who, company: s.company.name, legal: legalLine(s.company), reference: a.id, originalSha: a.sha256 }, sig));
+  const signed = Buffer.from(await buildSignedCopy(original, { title: a.title, client: who, company: s.company.name, legal: legalLine(s.company), reference: a.id, originalSha: a.sha256, linkSentTo: a.signerEmail || client.email }, sig));
   await db.update(t.agreements).set({ status: "signed", signedAt: new Date(sig.signedAt), evidence: sig, signedPdf: signed.toString("base64"), linkUrl: null, lastError: null }).where(eq(t.agreements.id, id));
   await db.insert(t.clientFiles).values({ clientId: a.clientId, name: signedName(a.title), mime: "application/pdf", size: signed.length, data: signed.toString("base64"), withInvoices: false, uploadedBy: null });
   await logActivity({ actorType: "SYSTEM", action: "update", entity: "client", entityId: a.clientId, summary: `Agreement "${a.title}" signed by ${sig.typedName} for ${who}` });
@@ -145,14 +145,15 @@ export async function checkAgreements(): Promise<{ connected: boolean; checked: 
   const waiting = await db.select({ id: t.agreements.id, remoteId: t.agreements.remoteId, title: t.agreements.title }).from(t.agreements)
     .where(eq(t.agreements.status, "offered")).orderBy(asc(t.agreements.updatedAt)).limit(40);
   const signed: string[] = [], errors: string[] = [];
-  type Remote = { agreement: { status: string }; signature: { typed_name: string; signer_email: string; method: string; signed_at: string; ip?: string; user_agent?: string; document_sha256: string } | null };
+  // for a signature by link the app sends no email address and may send no internet address: a link proves neither
+  type Remote = { agreement: { status: string }; signature: { typed_name: string; signer_email: string | null; method: string; signed_at: string; ip: string | null; user_agent: string | null; document_sha256: string } | null };
   for (const w of waiting) {
     if (!w.remoteId) continue;
     try {
       const r = await callDoor<Remote>("agreement.get", { id: w.remoteId });
       if (r.agreement.status === "signed" && r.signature) {
         const g = r.signature;
-        if (await completeAgreement(w.id, { typedName: g.typed_name, signerEmail: g.signer_email, method: g.method, signedAt: g.signed_at, ip: g.ip, userAgent: g.user_agent, documentSha256: g.document_sha256 })) signed.push(w.title);
+        if (await completeAgreement(w.id, { typedName: g.typed_name, signerEmail: g.signer_email ?? "", method: g.method, signedAt: g.signed_at, ip: g.ip ?? undefined, userAgent: g.user_agent ?? undefined, documentSha256: g.document_sha256 })) signed.push(w.title);
       } else if (r.agreement.status === "withdrawn" || r.agreement.status === "expired") {
         await db.update(t.agreements).set({ status: "withdrawn", linkUrl: null, lastError: `The client app shows this agreement as ${r.agreement.status}.` }).where(eq(t.agreements.id, w.id));
       } else await db.update(t.agreements).set({ updatedAt: new Date() }).where(eq(t.agreements.id, w.id)); // so the oldest checked comes first next time

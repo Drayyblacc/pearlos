@@ -193,3 +193,20 @@ Screens:
   3. A test that proves the signature test value above.
   4. Confirmation, by test, that no job returns an internal conversation, a private task, a credential, or a storage path.
   5. What I must do by hand in the dashboard.
+
+==================================================================
+6. AS BUILT, 7 DECEMBER 2026
+==================================================================
+
+The door was built to this contract with these agreed differences. Pearl OS is written to the door as built.
+
+  - schema_version is the live number, not 95.
+  - A repeated idempotency_key with the same call returns the first answer. The same key with a different call is refused as conflict.
+  - In client.upsert and plan.upsert a field left out is unchanged and a field sent as null is cleared. Pearl OS never sends null: it leaves out what it does not hold.
+  - rows.list needs "after" on every call: null for the first page, then the "next" value unchanged.
+  - A signature made through a link has no signer_email and may have no ip. Pearl OS records the address the link was sent to.
+  - agreement.offer answers { id, status, created, link_url }. The link is shown in that answer only. agreement.link makes a new link and kills the old one.
+  - query.act needs author_email to match a staff member in the app. query.reply and message.send fall back to the Pearl OS profile.
+  - "silent" mutes notices to clients only. Staff notices still go out.
+  - Messages come without attachment_path, and agreement links are not in events.since.
+  - Invoices and agreements are readable by admins and managers in the app, not all staff.

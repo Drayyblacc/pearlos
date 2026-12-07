@@ -17,6 +17,8 @@ export type ClientStep = {
   logins: string[];
   /** ticked by default */
   pick: boolean;
+  /** the app already holds this Pearl OS client's id, so only Pearl OS's side of the join is missing */
+  known?: boolean;
 };
 
 const key = (v: string | null | undefined) => (v ?? "").trim().toLowerCase().replace(/\s+/g, " ");
@@ -38,6 +40,9 @@ export function planClients(app: AppClient[], members: AppMember[], profiles: Ap
     const logins = people.filter((x) => key(x.p.email) !== key(contact.email)).map((x) => `${x.p.full_name} <${x.p.email}>`);
     const base = { appId: c.id, name: c.name, status: c.status, contact, logins };
     if (taken.has(c.id)) { const p = pearl.find((x) => x.appId === c.id)!; return { ...base, action: "linked" as const, pearlId: p.id, pearlName: p.company || p.name, why: "Already joined", pick: false }; }
+    // the app may already hold the Pearl OS id, from a join that was cut off half way: finish it, never make a second client
+    const named = c.external_ref ? free.find((p) => p.id === c.external_ref && !used.has(p.id)) : undefined;
+    if (named) { used.add(named.id); return { ...base, action: "link" as const, pearlId: named.id, pearlName: named.company || named.name, why: "Already joined on the client app's side", pick: true, known: true }; }
     const emails = new Set([contact.email, ...people.map((x) => x.p.email)].map(key).filter(Boolean));
     const byEmail = free.filter((p) => !used.has(p.id) && p.email && emails.has(key(p.email)));
     const byName = free.filter((p) => !used.has(p.id) && key(c.name) && (key(p.company) === key(c.name) || key(p.name) === key(c.name)));

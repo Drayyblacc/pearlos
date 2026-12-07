@@ -34,7 +34,7 @@ export const METHODS: Record<string, string> = {
  * The signed copy. `originalSha` is the fingerprint of the file that was offered; the record page prints it so the
  * signed copy can always be tied back to that exact file.
  */
-export async function buildSignedCopy(original: Uint8Array, a: { title: string; client: string; company: string; legal: string; reference: string; originalSha: string }, sig: SignatureRecord): Promise<Uint8Array> {
+export async function buildSignedCopy(original: Uint8Array, a: { title: string; client: string; company: string; legal: string; reference: string; originalSha: string; linkSentTo?: string | null }, sig: SignatureRecord): Promise<Uint8Array> {
   const doc = await PDFDocument.load(original, { updateMetadata: false });
   const font = await doc.embedFont(StandardFonts.Helvetica), bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const page = doc.addPage([595.28, 841.89]); // A4
@@ -68,7 +68,9 @@ export async function buildSignedCopy(original: Uint8Array, a: { title: string; 
   write(`Between ${a.company} and ${a.client}`, font, 11, soft); y -= 14;
 
   row("Signed by", sig.typedName);
-  row("Email", sig.signerEmail);
+  // a link proves who it was sent to, not who opened it, so that is what is recorded for a signature by link
+  if (sig.method === "link" && !sig.signerEmail) row("Link sent to", a.linkSentTo ?? "");
+  else if (sig.method !== "uploaded") row("Email", sig.signerEmail);
   row("On behalf of", a.client);
   row("Date and time", when(sig.signedAt));
   row("How", METHODS[sig.method] ?? sig.method);

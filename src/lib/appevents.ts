@@ -65,7 +65,7 @@ async function bringClients(ids: string[], out: string[]) {
     let pearlId = step.pearlId, made = false;
     if (step.action === "create") { const [m] = await db.insert(t.clients).values({ name: step.contact.name, company: step.name, email: step.contact.email, phone: step.contact.phone, status: "active" }).returning({ id: t.clients.id }); pearlId = m.id; made = true; }
     if (!pearlId) continue;
-    try { await callDoor("client.link", { id: step.appId, external_ref: pearlId }, { key: `client:${pearlId}:link` }); }
+    try { if (!step.known) await callDoor("client.link", { id: step.appId, external_ref: pearlId }, { key: `client:${pearlId}:link` }); }
     catch (e) { if (made) await db.delete(t.clients).where(eq(t.clients.id, pearlId)); throw e; }
     await db.update(t.clients).set({ appId: step.appId, appPushHash: null }).where(eq(t.clients.id, pearlId));
     await logActivity({ actorType: "SYSTEM", action: made ? "create" : "update", entity: "client", entityId: pearlId, summary: made ? `Client ${step.name} came in from the client app` : `Client ${step.name} joined to its record in the client app` });
@@ -124,7 +124,8 @@ export async function bringOpenQueries() {
  * together in one item, so a run of short messages is answered once.
  */
 async function bringMessages(events: Event[], out: string[]) {
-  type M = { id: string; conversation_id: string; body: string; created_at: string };
+  type M = { id: string; conversation_id: string; body: string; created_at: string; attachment_name?: string | null };
+  const said = (m: M) => `${clip(m.body, 4000)}${m.attachment_name ? `\n(Sent with a file: ${m.attachment_name}. Open the client app to see it.)` : ""}`;
   const msgs = (await rows<M>("messages", events.map((e) => e.row_id))).sort((a, b) => (a.created_at < b.created_at ? -1 : 1));
   const clientOf = new Map(events.map((e) => [e.row_id, e.client_id]));
   for (const m of msgs) {
@@ -136,11 +137,11 @@ async function bringMessages(events: Event[], out: string[]) {
     const open = mine.find((i) => i.status === "new" || i.status === "drafted");
     if (open) {
       // a draft a person may already be editing is left alone; one not yet drafted is drafted afresh with the new message in it
-      await db.update(t.queueItems).set({ body: `${open.body ?? ""}\n\n${clip(m.body, 4000)}`, references: `${open.references ?? ""} ${m.id}`.trim(), receivedAt: new Date(), ...(open.status === "new" ? { error: null } : {}) }).where(eq(t.queueItems.id, open.id));
+      await db.update(t.queueItems).set({ body: `${open.body ?? ""}\n\n${said(m)}`, references: `${open.references ?? ""} ${m.id}`.trim(), receivedAt: new Date(), ...(open.status === "new" ? { error: null } : {}) }).where(eq(t.queueItems.id, open.id));
       continue;
     }
     await db.insert(t.queueItems).values({ source: "app_chat", status: "new", externalId: `app:chat:${m.conversation_id}:${m.id}`, inReplyTo: m.conversation_id, references: m.id, fromName: c.contact ? `${c.contact}, ${c.name}` : c.name, fromEmail: c.email,
-      subject: `Message from ${c.name}`, body: clip(m.body, 4000), clientId: c.id, urgency: "normal" });
+      subject: `Message from ${c.name}`, body: said(m), clientId: c.id, urgency: "normal" });
     out.push(`message from ${c.name}`);
   }
 }
@@ -177,7 +178,8 @@ const fingerprint = (v: unknown) => createHash("sha1").update(JSON.stringify(v))
 async function pushChanges(out: string[]) {
   const clients = await db.select().from(t.clients).where(isNotNull(t.clients.appId));
   for (const c of clients) {
-    const args = { external_ref: c.id, name: c.company || c.name, contact_name: c.name, contact_email: c.email, contact_phone: c.phone, status: c.status === "past" ? "archived" : "active" };
+    // the app clears a field sent as empty. A detail Pearl OS does not hold is left out, so the app keeps its own
+    const args = Object.fromEntries(Object.entries({ external_ref: c.id, name: c.company || c.name, contact_name: c.name, contact_email: c.email, contact_phone: c.phone, status: c.status === "past" ? "archived" : "active" }).filter(([, v]) => v !== null && v !== ""));
     const hash = fingerprint(args);
     if (hash === c.appPushHash) continue;
     // the first time a joined client is seen, the app already has these details: note them and send nothing

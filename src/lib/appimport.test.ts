@@ -30,6 +30,10 @@ describe("joining clients", () => {
     const steps = planClients([c({ id: "a1", name: "Acme" }), c({ id: "a2", name: "Acme" })], [], [], [mine({ id: "m1", name: "Acme" })]);
     expect(steps.map((s) => [s.action, s.pearlId])).toEqual([["link", "m1"], ["create", null]]);
   });
+  it("finishes a join the app already knows about, ahead of any name or email match", () => {
+    const steps = planClients([c({ id: "a1", name: "Acme", external_ref: "m2" })], [], [], [mine({ id: "m1", name: "Acme" }), mine({ id: "m2", name: "Quite Different" })]);
+    expect(steps[0]).toMatchObject({ action: "link", pearlId: "m2", known: true });
+  });
   it("offers an archived client unticked, and uses the app's own contact fields when filled", () => {
     const [s] = planClients([c({ id: "a1", name: "Old Co", status: "archived", contact_name: "Pat", contact_email: "Pat@old.example", contact_phone: "0113 000" })], [], [], []);
     expect(s).toMatchObject({ action: "create", pick: false, contact: { name: "Pat", email: "pat@old.example", phone: "0113 000" } });
