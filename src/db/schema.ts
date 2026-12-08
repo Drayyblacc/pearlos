@@ -582,13 +582,36 @@ export type Monitor = typeof monitors.$inferSelect;
  * A change to a hosted site that waits for a person to approve it. Nothing here runs by itself:
  * proposed, then approved, then a backup is taken, then the change is made, then the site is checked.
  */
+/** A file moved out of a site because the malware scan flagged it. Nothing here is ever deleted without the owner asking. */
+export const quarantine = pgTable(
+  "quarantine",
+  {
+    id: id(),
+    packageId: text("package_id").notNull(),
+    site: text("site").notNull(),
+    path: text("path").notNull(),        // where it was, from the top of the account, for example public_html/wp-content/uploads/x.php
+    heldAt: text("held_at").notNull(),   // where it is now, outside the website
+    signature: text("signature").default("").notNull(),
+    size: integer("size"),
+    sha256: text("sha256"),
+    signs: jsonb("signs").$type<string[]>().default([]).notNull(), // what was seen inside the file, in plain words
+    status: text("status").default("held").notNull(), // held, put_back, removed
+    movedBy: text("moved_by").default("").notNull(),
+    createdAt: created(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    endedBy: text("ended_by"),
+  },
+  (t) => [index("quarantine_package_idx").on(t.packageId)],
+);
+export type Quarantined = typeof quarantine.$inferSelect;
+
 export const siteChanges = pgTable(
   "site_changes",
   {
     id: id(),
     packageId: text("package_id").notNull(),
     site: text("site").notNull(),
-    kind: text("kind").notNull(), // wp_core_update, wp_core_repair, force_https, php_version, block_ip, unblock_ip, plugin_off, plugin_remove, theme_remove, restore_staging
+    kind: text("kind").notNull(), // wp_core_update, wp_core_repair, force_https, php_version, block_ip, unblock_ip, plugin_off, plugin_remove, theme_remove, restore_staging, quarantine_file, quarantine_restore, quarantine_remove
     title: text("title").notNull(),
     detail: text("detail"),
     params: jsonb("params").$type<Record<string, unknown>>().default({}).notNull(),

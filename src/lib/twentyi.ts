@@ -21,6 +21,31 @@ async function call(path: string, init?: { method: "POST"; body: unknown }) {
   try { return JSON.parse(text); } catch { return text; }
 }
 const api = (path: string) => call(path);
+
+const obj = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+/**
+ * What is needed to reach a site's files over FTP: the server, and the main FTP user's name and password, which 20i
+ * holds for its own File Manager. This is the only place a password leaves this file. It goes to the FTP connection
+ * and nowhere else: it is never stored, logged or shown. locked says FTP is switched off or locked for that user.
+ */
+export async function ftpLogin(id: string): Promise<{ host: string; user: string; password: string; locked: string }> {
+  const pid = safeId(id);
+  if (!pid) throw new Error("Unknown package");
+  let web = obj(await call(`/package/${pid}/web`));
+  if ("result" in web && "success" in web) web = obj(web.result);
+  const cred = obj((Array.isArray(web.ftp_credentials) ? web.ftp_credentials : [])[0]);
+  const host = String(obj(web.info).ftpserver ?? ""), user = String(cred.username ?? ""), password = String(cred.password ?? "");
+  if (!host || !user || !password) throw new Error("20i did not give FTP details for this site, so its files cannot be reached from here.");
+  let locked = "";
+  try {
+    const users = await call(`/package/${pid}/web/ftpusers`);
+    const me = obj((Array.isArray(users) ? users : []).map(obj).find((u) => String(u.Username) === user || u.isPrimary === true));
+    const until = me.UnlockedUntil ? new Date(String(me.UnlockedUntil).replace(" ", "T") + (/[zZ]|[+-]\d\d:?\d\d$/.test(String(me.UnlockedUntil)) ? "" : "Z")) : null;
+    if (me.Enabled === false) locked = "FTP is switched off for this site";
+    else if (me.IsLocked === true && !(until && until.getTime() > Date.now())) locked = "FTP is locked for this site";
+  } catch { /* the lock state is a courtesy: the connection itself says if it is refused */ }
+  return { host, user, password, locked };
+}
 /** A change sent to 20i. Used only by site maintenance, after a person has approved it. */
 export const post = async (path: string, body: unknown) => { const r = mask(await call(path, { method: "POST", body })); for (const k of [...cache.keys()]) if (k.startsWith(path.split("/").slice(0, 3).join("/"))) cache.delete(k); return r; };
 export const statusOf = (e: unknown) => (e as { status?: number })?.status ?? 0;

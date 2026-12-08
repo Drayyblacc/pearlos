@@ -4,7 +4,9 @@ import { db, t } from "@/db";
 import type { SiteChange, SiteItem, SiteSnapshot, User } from "@/db/schema";
 import { getSecret } from "./secrets";
 import { listHosting, malwareOf, post, read, requestMalwareScan, safeId, statusOf } from "./twentyi";
-import { planFix, type Finding } from "./malwarefix";
+import { ftpPath, heldPath, planFix, type Finding } from "./malwarefix";
+import { deleteHeld, moveToQuarantine, putBack } from "./sitefiles";
+import { createId } from "@/db/id";
 import { safeFetch } from "./netguard";
 import { notify } from "./notify";
 import { logActivity } from "./log";
@@ -29,6 +31,10 @@ export const KINDS: Record<string, { label: string; backup: boolean; checkSite: 
   theme_remove: { label: "Remove a theme", backup: true, checkSite: true },
   restore_staging: { label: "Restore from the staging copy", backup: false, checkSite: true },
   force_https: { label: "Force HTTPS", backup: false, checkSite: true },
+  // the file itself is kept, so moving it is its own way back and needs no backup
+  quarantine_file: { label: "Move a flagged file into quarantine", backup: false, checkSite: true },
+  quarantine_restore: { label: "Put a quarantined file back", backup: false, checkSite: true },
+  quarantine_remove: { label: "Remove a quarantined file for good", backup: false, checkSite: false },
   block_ip: { label: "Block an address", backup: false, checkSite: false },
   unblock_ip: { label: "Unblock an address", backup: false, checkSite: false },
 };
@@ -111,19 +117,29 @@ const list = (fs: Finding[], n = 8) => fs.slice(0, n).map((f) => `${f.file}${f.s
  * off. Nothing is changed here, and nothing is ever deleted: every proposal waits for the owner and takes a backup first.
  * Files that are the site's own content, or that only a person can judge, are listed with what to look for.
  */
-export async function triageMalware(packageId: string, proposedBy: string) {
+/** The newest scan of one site, sorted. Reads only. Null when 20i has no scan for it. */
+export async function malwarePlan(packageId: string) {
   const pid = safeId(packageId);
   if (!pid) throw new Error("Unknown package");
   const scan = await read(`/package/${pid}/web/malwareScan`, true);
   if (!scan.ok) throw new Error(scan.error || "20i did not return the malware scan");
   const mw = malwareOf(scan.data);
-  if (!mw) return { scanned: null as Date | null, infected: false, plan: null, proposed: [] as string[], waiting: 0 };
+  if (!mw) return null;
   const h = (await listHosting()).find((x) => x.id === pid);
   const site = h?.name ?? pid;
   const snap = await snapshot(pid);
   await db.insert(t.siteSnapshots).values({ packageId: pid, name: site, type: h?.type ?? "", data: snap }).onConflictDoUpdate({ target: t.siteSnapshots.packageId, set: { name: site, type: h?.type ?? "", data: snap, checkedAt: new Date() } });
   const plan = planFix(mw.files, mw.warned, { wordpress: !!snap.wp, plugins: snap.plugins, themes: snap.themes });
-  const stamp = mw.scanned ? mw.scanned.toISOString().slice(0, 16) : "scan";
+  // files already taken out of the site are not offered again
+  const held = new Set((await db.select({ path: t.quarantine.path }).from(t.quarantine).where(and(eq(t.quarantine.packageId, pid), eq(t.quarantine.status, "held")))).map((q) => q.path));
+  for (const f of plan.findings) if (held.has(ftpPath(f.path) ?? "")) { f.quarantine = false; f.todo = "Already moved into quarantine. It is listed below, where it can be put back or removed for good."; }
+  return { pid, site, mw, plan, stamp: mw.scanned ? mw.scanned.toISOString().slice(0, 16) : "scan" };
+}
+
+export async function triageMalware(packageId: string, proposedBy: string) {
+  const r = await malwarePlan(packageId);
+  if (!r) return { scanned: null as Date | null, infected: false, plan: null, proposed: [] as string[], waiting: 0 };
+  const { pid, site, mw, plan, stamp } = r;
   const proposed: string[] = [];
   if (plan.coreRepair.length) {
     const title = `Repair ${plan.coreRepair.length} WordPress core file${plan.coreRepair.length === 1 ? "" : "s"} flagged as malware`;
@@ -218,6 +234,29 @@ async function apply(c: SiteChange) {
       throw new Error("20i accepted the update but WordPress still reports the old version after 5 minutes");
     }
     case "wp_core_repair": await post(`${base}/wordpressChecksum`, {}); return "20i put the official core files back";
+    case "quarantine_file": {
+      const path = ftpPath(String(p.path ?? ""));
+      if (!path) throw new Error("That path is not one Pearl OS will touch");
+      const id = createId(), at = new Date(), heldAt = heldPath(path, at, id);
+      const seen = await moveToQuarantine(c.packageId, path, heldAt);
+      await db.insert(t.quarantine).values({ id, packageId: c.packageId, site: c.site, path, heldAt, signature: String(p.signature ?? "").slice(0, 200), size: seen.size, sha256: seen.sha256, signs: seen.signs, movedBy: c.proposedBy });
+      await db.update(t.siteChanges).set({ params: { ...c.params, quarantineId: id } }).where(eq(t.siteChanges.id, c.id));
+      return `${path} was moved into quarantine. Nothing was deleted${seen.signs.length ? `. Seen inside it: ${seen.signs.join("; ")}` : ""}`;
+    }
+    case "quarantine_restore": {
+      const [q] = await db.select().from(t.quarantine).where(and(eq(t.quarantine.id, String(p.quarantineId)), eq(t.quarantine.packageId, c.packageId)));
+      if (!q || q.status !== "held") throw new Error("That file is not in quarantine any more");
+      await putBack(c.packageId, q.path, q.heldAt);
+      await db.update(t.quarantine).set({ status: "put_back", endedAt: new Date(), endedBy: c.proposedBy }).where(eq(t.quarantine.id, q.id));
+      return `${q.path} was put back where it was`;
+    }
+    case "quarantine_remove": {
+      const [q] = await db.select().from(t.quarantine).where(and(eq(t.quarantine.id, String(p.quarantineId)), eq(t.quarantine.packageId, c.packageId)));
+      if (!q || q.status !== "held") throw new Error("That file is not in quarantine any more");
+      const said = await deleteHeld(c.packageId, q.heldAt);
+      await db.update(t.quarantine).set({ status: "removed", endedAt: new Date(), endedBy: c.proposedBy }).where(eq(t.quarantine.id, q.id));
+      return `${q.path}: ${said}`;
+    }
     case "force_https": await post(`${base}/forceSSL`, { value: p.value !== false }); return "Force HTTPS is on";
     case "php_version": await post(`${base}/phpVersion`, { value: String(p.to) }); return `PHP is now ${String(p.to)}`;
     case "plugin_off": await post(`${base}/wordpressPlugins`, { type: "deactivate", name: String(p.name) }); return `Plugin ${String(p.name)} is switched off`;
@@ -278,8 +317,15 @@ export async function runChange(id: string, opts: { skipBackup?: boolean } = {})
       const after = await siteWorks(c.site, snap?.data.url);
       if (!after.ok && before?.ok !== false) {
         await note(id, `After the change ${after.why}`, { status: "failed", result: `The change was made but the site is not right afterwards: ${after.why}.`, finishedAt: new Date() });
-        // a way back is offered, never taken automatically
-        if (c.kind === "php_version" && c.params.from) await propose({ packageId: c.packageId, site: c.site, kind: "php_version", key: `back:${id}`, risk: "low", title: `Put PHP back to ${String(c.params.from)}`, detail: `The site stopped working after the move to ${String(c.params.to)}. This returns it to the version it ran before.`, params: { from: c.params.to, to: c.params.from } });
+        // moving a file back is exact and harmless, so for a quarantine it is done at once; every other way back is offered, never taken
+        if (c.kind === "quarantine_file") {
+          const [q] = await db.select().from(t.quarantine).where(eq(t.quarantine.id, String((await db.select().from(t.siteChanges).where(eq(t.siteChanges.id, id)))[0]?.params.quarantineId ?? "")));
+          if (q?.status === "held") {
+            try { await putBack(c.packageId, q.path, q.heldAt); await db.update(t.quarantine).set({ status: "put_back", endedAt: new Date(), endedBy: "Pearl OS, because the site stopped working" }).where(eq(t.quarantine.id, q.id)); await note(id, "The file was put back, because the site stopped working without it", { result: `Moving ${q.path} out broke the site (${after.why}), so it was put back at once. The site needs this file: it has to be cleaned by hand, not moved.` }); }
+            catch (e) { await note(id, `The file could not be put back: ${(e as Error).message}`); }
+          }
+        }
+        else if (c.kind === "php_version" && c.params.from) await propose({ packageId: c.packageId, site: c.site, kind: "php_version", key: `back:${id}`, risk: "low", title: `Put PHP back to ${String(c.params.from)}`, detail: `The site stopped working after the move to ${String(c.params.to)}. This returns it to the version it ran before.`, params: { from: c.params.to, to: c.params.from } });
         else if (c.backupMethod === "Staging copy" || (await db.select().from(t.siteChanges).where(eq(t.siteChanges.id, id)))[0]?.backupMethod === "Staging copy") await propose({ packageId: c.packageId, site: c.site, kind: "restore_staging", key: `back:${id}`, risk: "medium", title: "Restore the site from the staging copy taken before the change", detail: "Copies the staging copy back over the live site. Anything added to the live site since the backup (orders, form entries, posts) is lost.", params: {} });
         await notify(`${c.site}: a maintenance change left the site broken`, `${c.title}\nAfter the change ${after.why}.\nBackup taken first: ${(await db.select().from(t.siteChanges).where(eq(t.siteChanges.id, id)))[0]?.backupMethod ?? "none"}.\nOpen Hosting, Maintenance in Pearl OS.`);
         return;

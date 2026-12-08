@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, RefreshCw, Activity, Wrench } from "lucide-react";
 import { db, t } from "@/db";
+import { and, desc, eq } from "drizzle-orm";
 import { requireUser } from "@/lib/auth";
 import { getSecret } from "@/lib/secrets";
 import { PACKAGE_PARTS, packageMail, packageTab, read, safeId, type PackageTab, type Part } from "@/lib/twentyi";
@@ -9,7 +10,7 @@ import { PageHead } from "@/components/ui";
 import { PartCard, Raw } from "@/components/JsonView";
 import * as V from "@/components/HostingViews";
 import { ScanButton } from "@/components/ScanButton";
-import { MalwareFix } from "@/components/MalwareFix";
+import { MalwareFix, QuarantineList } from "@/components/MalwareFix";
 import { ago } from "@/lib/format";
 
 const TABS: [PackageTab, string][] = [["overview", "Overview"], ["usage", "Usage"], ["security", "Security"], ["wordpress", "WordPress"], ["software", "Software and data"], ["email", "Email"], ["logs", "Logs"]];
@@ -38,7 +39,7 @@ const BARE = new Set(["usage", "bandwidth", "cdn", "logs"]);
 const hasMail = (d: unknown) => { const o = (d && typeof d === "object" ? d : {}) as Record<string, unknown>; return ["mailbox", "forward", "catchall"].some((k) => Array.isArray(o[k]) && (o[k] as unknown[]).length > 0); };
 
 export default async function PackagePage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ tab?: string; fresh?: string }> }) {
-  await requireUser("hosting");
+  const user = await requireUser("hosting");
   const { id: raw } = await params; const sp = await searchParams;
   const id = safeId(raw);
   if (!id || !(await getSecret("TWENTYI_API_KEY"))) notFound();
@@ -53,6 +54,7 @@ export default async function PackagePage({ params, searchParams }: { params: Pr
   const mail = tab === "email" ? await packageMail(id, names, fresh) : [];
   const hosts = names.map((n) => n.replace(/^www\./, "").toLowerCase());
   const monitor = hosts.length ? (await db.select().from(t.monitors)).find((m) => { try { return hosts.includes(new URL(m.url).hostname.replace(/^www\./, "").toLowerCase()); } catch { return false; } }) : undefined;
+  const held = tab === "security" ? await db.select().from(t.quarantine).where(and(eq(t.quarantine.packageId, id), eq(t.quarantine.status, "held"))).orderBy(desc(t.quarantine.createdAt)) : [];
   const oldest = Math.min(...Object.values(parts).map((p) => p.at), Date.now());
   const keys = Object.keys(PACKAGE_PARTS[tab]).filter((k) => !(tab === "overview" && k === "package"));
   const allMissing = keys.length > 0 && keys.every((k) => parts[k].missing);
@@ -86,6 +88,12 @@ export default async function PackagePage({ params, searchParams }: { params: Pr
               </div>
             );
           })}
+        </div>
+      )}
+      {tab === "security" && held.length > 0 && (
+        <div className="card" style={{ marginTop: 16 }}>
+          <div className="card-head"><span className="h2">Quarantine</span><span className="pill amber">{held.length} held</span></div>
+          <QuarantineList owner={user.role === "OWNER"} items={held.map((q) => ({ id: q.id, path: q.path, signature: q.signature, size: q.size, signs: q.signs, when: ago(q.createdAt), by: q.movedBy }))} />
         </div>
       )}
       {tab === "email" && (
