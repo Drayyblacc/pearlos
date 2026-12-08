@@ -3,7 +3,8 @@ import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { db, t } from "@/db";
 import type { SiteChange, SiteItem, SiteSnapshot, User } from "@/db/schema";
 import { getSecret } from "./secrets";
-import { listHosting, post, read, safeId, statusOf } from "./twentyi";
+import { listHosting, malwareOf, post, read, requestMalwareScan, safeId, statusOf } from "./twentyi";
+import { planFix, type Finding } from "./malwarefix";
 import { safeFetch } from "./netguard";
 import { notify } from "./notify";
 import { logActivity } from "./log";
@@ -59,13 +60,14 @@ async function snapshot(id: string): Promise<SiteSnapshot> {
 const phpNum = (p: string | null) => { const m = p?.match(/(\d)\.?(\d)/); return m ? Number(m[1]) * 10 + Number(m[2]) : null; };
 
 /** Adds a proposal unless the same one is already waiting, running, or was dismissed or done for the same target. */
-export async function propose(c: { packageId: string; site: string; kind: string; title: string; detail?: string; params?: Record<string, unknown>; risk?: "low" | "medium" | "high"; proposedBy?: string; key?: string }) {
+export async function propose(c: { packageId: string; site: string; kind: string; title: string; detail?: string; params?: Record<string, unknown>; risk?: "low" | "medium" | "high"; proposedBy?: string; key?: string; keepOthers?: boolean }) {
   const key = c.key ?? "";
   const existing = await db.select().from(t.siteChanges).where(and(eq(t.siteChanges.packageId, c.packageId), eq(t.siteChanges.kind, c.kind))).orderBy(desc(t.siteChanges.createdAt)).limit(20);
   const same = existing.find((e) => String(e.params.key ?? "") === key);
   if (same && (same.status === "proposed" || ACTIVE.includes(same.status) || same.status === "dismissed" || same.status === "done" || (["failed", "blocked"].includes(same.status) && Date.now() - same.createdAt.getTime() < 7 * 864e5))) return null;
   // an older proposal of the same kind that is still waiting is replaced by the newer one
-  const stale = existing.filter((e) => e.status === "proposed").map((e) => e.id);
+  // (keepOthers: several of one kind can wait side by side, such as one switch per plugin)
+  const stale = c.keepOthers ? [] : existing.filter((e) => e.status === "proposed").map((e) => e.id);
   if (stale.length) await db.update(t.siteChanges).set({ status: "dismissed", result: "Replaced by a newer proposal", finishedAt: new Date() }).where(inArray(t.siteChanges.id, stale));
   const [row] = await db.insert(t.siteChanges).values({ packageId: c.packageId, site: c.site, kind: c.kind, title: c.title, detail: c.detail, params: { ...(c.params ?? {}), key }, risk: c.risk ?? "low", needsBackup: KINDS[c.kind]?.backup ?? true, proposedBy: c.proposedBy ?? "system" }).returning();
   return row;
@@ -97,6 +99,44 @@ export async function scanSites() {
     }));
   }
   return `${hosting.length} packages looked at, ${wp} run WordPress, ${due} updates due, ${proposed} new proposals waiting for approval`;
+}
+
+/* ---------------- malware: working out what was flagged ---------------- */
+
+const list = (fs: Finding[], n = 8) => fs.slice(0, n).map((f) => `${f.file}${f.signature ? ` (${f.signature})` : ""}`).join(", ") + (fs.length > n ? ` and ${fs.length - n} more` : "");
+
+/**
+ * On request only. Reads the newest malware scan of one site, works out what each flagged file is, and proposes the
+ * changes that are safe: WordPress's own files put back to the official copy, and a plugin with infected files switched
+ * off. Nothing is changed here, and nothing is ever deleted: every proposal waits for the owner and takes a backup first.
+ * Files that are the site's own content, or that only a person can judge, are listed with what to look for.
+ */
+export async function triageMalware(packageId: string, proposedBy: string) {
+  const pid = safeId(packageId);
+  if (!pid) throw new Error("Unknown package");
+  const scan = await read(`/package/${pid}/web/malwareScan`, true);
+  if (!scan.ok) throw new Error(scan.error || "20i did not return the malware scan");
+  const mw = malwareOf(scan.data);
+  if (!mw) return { scanned: null as Date | null, infected: false, plan: null, proposed: [] as string[], waiting: 0 };
+  const h = (await listHosting()).find((x) => x.id === pid);
+  const site = h?.name ?? pid;
+  const snap = await snapshot(pid);
+  await db.insert(t.siteSnapshots).values({ packageId: pid, name: site, type: h?.type ?? "", data: snap }).onConflictDoUpdate({ target: t.siteSnapshots.packageId, set: { name: site, type: h?.type ?? "", data: snap, checkedAt: new Date() } });
+  const plan = planFix(mw.files, mw.warned, { wordpress: !!snap.wp, plugins: snap.plugins, themes: snap.themes });
+  const stamp = mw.scanned ? mw.scanned.toISOString().slice(0, 16) : "scan";
+  const proposed: string[] = [];
+  if (plan.coreRepair.length) {
+    const title = `Repair ${plan.coreRepair.length} WordPress core file${plan.coreRepair.length === 1 ? "" : "s"} flagged as malware`;
+    if (await propose({ packageId: pid, site, kind: "wp_core_repair", key: `malware:${stamp}:core:${plan.coreRepair.length}`, risk: "medium", proposedBy, params: { malware: true }, title,
+      detail: `Flagged by 20i's malware scan: ${list(plan.coreRepair)}. 20i puts the official WordPress files back. Pages, posts, uploads, plugins, themes and settings are not touched, and nothing is deleted by Pearl OS. A new scan is asked for afterwards.` })) proposed.push(title);
+  }
+  for (const p of plan.pluginsOff) {
+    const title = `Switch off the plugin ${p.slug}: ${p.files.length} file${p.files.length === 1 ? "" : "s"} in it flagged as malware`;
+    if (await propose({ packageId: pid, site, kind: "plugin_off", key: `malware:${stamp}:${p.slug}`, risk: "medium", proposedBy, keepOthers: true, params: { name: p.slug, malware: true }, title,
+      detail: `Flagged by 20i's malware scan: ${list(p.files)}. Switching the plugin off stops its code running. Nothing is deleted: the plugin, its files and its settings stay, and it can be switched back on. Whatever the plugin does for the site stops until then. A new scan is asked for afterwards.` })) proposed.push(title);
+  }
+  const waiting = (await db.select({ n: sql<number>`count(*)::int` }).from(t.siteChanges).where(and(eq(t.siteChanges.packageId, pid), eq(t.siteChanges.status, "proposed"))))[0]?.n ?? 0;
+  return { scanned: mw.scanned, infected: mw.infected, plan, proposed, waiting };
 }
 
 /* ---------------- running an approved change ---------------- */
@@ -247,6 +287,8 @@ export async function runChange(id: string, opts: { skipBackup?: boolean } = {})
       await note(id, `After the change the site ${after.ok ? after.why : `still has the earlier problem: ${after.why}`}`);
     }
     await db.update(t.siteChanges).set({ status: "done", result: outcome, finishedAt: new Date() }).where(eq(t.siteChanges.id, id));
+    // a change made because of a malware finding is followed by a new scan, so the result is known and not assumed
+    if (c.params.malware) await requestMalwareScan(c.packageId).then(() => note(id, "Asked 20i to scan the site again. The result appears on the site's Security tab within a few minutes")).catch((e) => note(id, `A new scan could not be asked for: ${(e as Error).message}`));
     await logActivity({ actorType: "SYSTEM", action: "maintenance", entity: "hosting", entityId: c.packageId, summary: `${c.site}: ${outcome}` });
   } catch (e) {
     const blocked = e instanceof NoBackup;

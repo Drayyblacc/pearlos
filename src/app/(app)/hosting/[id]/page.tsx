@@ -9,6 +9,7 @@ import { PageHead } from "@/components/ui";
 import { PartCard, Raw } from "@/components/JsonView";
 import * as V from "@/components/HostingViews";
 import { ScanButton } from "@/components/ScanButton";
+import { MalwareFix } from "@/components/MalwareFix";
 import { ago } from "@/lib/format";
 
 const TABS: [PackageTab, string][] = [["overview", "Overview"], ["usage", "Usage"], ["security", "Security"], ["wordpress", "WordPress"], ["software", "Software and data"], ["email", "Email"], ["logs", "Logs"]];
@@ -81,7 +82,7 @@ export default async function PackagePage({ params, searchParams }: { params: Pr
             if (BARE.has(k) && view) return <div key={k} style={{ gridColumn: "1 / -1" }}>{view}<Raw data={p.data} /></div>;
             return (
               <div key={k} style={WIDE.has(k) || BARE.has(k) ? { gridColumn: "1 / -1" } : undefined}>
-                <PartCard title={TITLES[k]?.[0] ?? k} note={TITLES[k]?.[1]} part={p} view={view}>{k === "malwareScan" && <ScanButton id={id} name={name} />}</PartCard>
+                <PartCard title={TITLES[k]?.[0] ?? k} note={TITLES[k]?.[1]} part={p} view={view}>{k === "malwareScan" && <><ScanButton id={id} name={name} /><MalwareFix id={id} name={name} /></>}</PartCard>
               </div>
             );
           })}
