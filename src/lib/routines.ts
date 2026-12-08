@@ -7,6 +7,8 @@ import { logActivity } from "./log";
 import { notify } from "./notify";
 import { collectEmail, collectLeads, triagePending } from "./agent/inbox";
 import { checkPayments, chaseOverdue, runPlans } from "./billing";
+import { runDirectDebit } from "./directdebit";
+import { runMonthlyReports } from "./reports";
 import { financeSummary, incomeSince } from "./finance";
 import { fetchRates } from "./rates";
 import { checkAgreements } from "./agreements";
@@ -106,6 +108,16 @@ export const ROUTINES: Def[] = [
     key: "site_maintenance", name: "Site maintenance check (20i)", atTime: "05:30",
     description: "Reads every hosting package: WordPress, plugin and theme versions, core files, PHP and Force HTTPS. Proposes the changes worth making. Nothing is changed until you approve it on the Maintenance page.",
     run: scanSites,
+  },
+  {
+    key: "client_reports", name: "Monthly client reports", atTime: "08:20",
+    description: "In the first days of each month, drafts a report for every client whose website is monitored: uptime, speed, maintenance done and anything dealt with. Each draft waits in Approvals and is only sent when you approve it.",
+    run: runMonthlyReports,
+  },
+  {
+    key: "direct_debit", name: "Direct Debit", everyMinutes: 30,
+    description: "Asks Stripe whether clients have finished setting up a Direct Debit and how each collection is going, records the payment when the money arrives, and puts a collection forward for each care plan invoice that has been sent. Nothing is collected until you approve it in Approvals.",
+    run: runDirectDebit,
   },
   {
     key: "backup", name: "Backup", atTime: "03:15",

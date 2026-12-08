@@ -162,6 +162,20 @@
       "when": 1796715669147,
       "tag": "0022_acoustic_umar",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796724305763,
+      "tag": "0023_legal_vermin",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1796743111192,
+      "tag": "0024_illegal_vin_gonzales",
+      "breakpoints": true
     }
   ]
 }

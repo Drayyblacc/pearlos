@@ -1,0 +1,1 @@
+ALTER TABLE "invoices" ADD COLUMN "app_push_hash" text;

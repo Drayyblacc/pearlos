@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { ChangesCard } from "@/components/ChangesCard";
+import { CollectionsCard } from "@/components/DirectDebit";
+import { collectionsFor } from "@/lib/directdebit";
 import { changesFor } from "@/lib/changes";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { RefreshCw, Mail, Globe, Receipt, BellRing, ShieldAlert, ListPlus, X, Undo2, LifeBuoy, MessagesSquare } from "lucide-react";
+import { RefreshCw, Mail, Globe, Receipt, BellRing, ShieldAlert, ListPlus, X, Undo2, LifeBuoy, MessagesSquare, FileBarChart } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
+import { canOpen } from "@/lib/permissions";
 import { getSettings } from "@/lib/settings";
 import { PageHead, Status } from "@/components/ui";
 import { QueueEditor } from "@/components/QueueEditor";
@@ -13,7 +16,7 @@ import { ago, dateTime } from "@/lib/format";
 import { Act } from "@/components/Act";
 import { myMailAccounts, queueVisibleTo } from "@/lib/mail";
 
-const SRC = { email: Mail, website: Globe, invoice: Receipt, reminder: BellRing, app_query: LifeBuoy, app_chat: MessagesSquare } as const;
+const SRC = { email: Mail, website: Globe, invoice: Receipt, reminder: BellRing, report: FileBarChart, app_query: LifeBuoy, app_chat: MessagesSquare } as const;
 const TABS = [["waiting", "Waiting"], ["sent", "Sent"], ["dismissed", "Dismissed"], ["spam", "Spam"]] as const;
 
 export default async function Queue({ searchParams }: { searchParams: Promise<{ tab?: string; id?: string }> }) {
@@ -45,6 +48,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<{ 
         <form action={checkInboxNow}><button className="btn"><RefreshCw /> Check now</button></form>
       </PageHead>
       <ChangesCard rows={await changesFor(user)} owner={user.role === "OWNER"} />
+      {canOpen(user, "finance") && <CollectionsCard rows={await collectionsFor()} owner={user.role === "OWNER"} />}
       {routine?.lastStatus === "error" && <div className="flash">Last inbox check failed: {routine.lastResult}</div>}
       <div className="seg" style={{ marginBottom: 16 }}>
         {TABS.map(([k, l]) => <Link key={k} href={`/queue?tab=${k}`} className={tab === k ? "on" : ""}>{l}{k === "waiting" && counts.waiting ? ` (${counts.waiting})` : ""}{k === "spam" && counts.spam ? ` (${counts.spam})` : ""}</Link>)}
@@ -76,7 +80,7 @@ export default async function Queue({ searchParams }: { searchParams: Promise<{ 
             <div className="card">
               <div className="row between" style={{ alignItems: "flex-start" }}>
                 <div>
-                  <div className="eyebrow">{({ website: "Website enquiry", email: "Email", invoice: "Invoice ready to send", reminder: "Payment reminder", app_query: "Client query, from the client app", app_chat: "Client message, from the client app", agreement: "Agreement to sign", prospect: "Outreach", followup: "Follow up" } as Record<string, string>)[sel.q.source] ?? "Message"} · {dateTime(sel.q.receivedAt)}</div>
+                  <div className="eyebrow">{({ website: "Website enquiry", email: "Email", invoice: "Invoice ready to send", report: "Monthly report ready to send", reminder: "Payment reminder", app_query: "Client query, from the client app", app_chat: "Client message, from the client app", agreement: "Agreement to sign", prospect: "Outreach", followup: "Follow up" } as Record<string, string>)[sel.q.source] ?? "Message"} · {dateTime(sel.q.receivedAt)}</div>
                   <h2 className="h2" style={{ fontSize: 20, margin: "6px 0" }}>{sel.q.subject}</h2>
                   <div className="muted">{sel.q.fromName} &lt;{sel.q.fromEmail}&gt; {sel.client && <> · <Link href={`/clients/${sel.client.id}`} style={{ textDecoration: "underline" }}>{sel.client.name}</Link> <Status value={sel.client.status} /></>}</div>
                 </div>

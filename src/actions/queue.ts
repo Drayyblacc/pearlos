@@ -161,3 +161,34 @@ export async function checkInboxNow() {
   await runRoutine("inbox_check", true);
   revalidatePath("/queue");
 }
+
+const QUERY_MOVES: Record<string, { done: string; closes: boolean }> = {
+  resolve: { done: "Marked resolved in the client app.", closes: true },
+  close: { done: "Closed in the client app.", closes: true },
+  waiting_on_client: { done: "Marked as waiting on the client in the app.", closes: false },
+  reopen: { done: "Reopened in the client app.", closes: false },
+};
+
+/**
+ * Moves a client's query on in the client app: resolved, closed, waiting on the client, or reopened. The app does
+ * the move under the name of whoever presses it, so their email here has to match a staff login there. Nothing is
+ * sent to the client by Pearl OS; the app tells the client in its usual way.
+ */
+export async function queryAct(_: QState, fd: FormData): Promise<QState> {
+  const user = await requireUser("queue");
+  const item = await load(String(fd.get("id")), user);
+  const move = String(fd.get("move")), m = QUERY_MOVES[move];
+  if (item.source !== "app_query" || !item.inReplyTo) return { error: "This is not a query from the client app." };
+  if (!m) return { error: "That is not a move the client app knows." };
+  try {
+    // the key carries the minute, so a double press does nothing twice, yet the same move can be made again later
+    const r = await callDoor<{ status?: string }>("query.act", { query_id: item.inReplyTo, action: move, author_email: user.email, note: "", channel: "pearl_os" }, { key: `queue:${item.id}:${move}:${Math.floor(Date.now() / 60_000)}` });
+    if (m.closes && item.status !== "sent") await db.update(t.queueItems).set({ status: "dismissed", handledBy: user.id, handledAt: new Date() }).where(eq(t.queueItems.id, item.id));
+    await logActivity({ userId: user.id, action: "update", entity: "email", entityId: item.id, summary: `${user.name} moved the query "${item.subject}" from ${item.fromName ?? "a client"} in the client app: ${move.replace(/_/g, " ")}${r.status ? ` (now ${r.status})` : ""}` });
+    revalidatePath("/queue");
+    return { ok: m.done };
+  } catch (e) {
+    const why = (e as Error).message;
+    return { error: /staff|author|profile|match/i.test(why) ? `The client app did not accept this from ${user.email}: ${why} Your email address here has to be the one you sign in to the client app with.` : `Not done: ${why}` };
+  }
+}

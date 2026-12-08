@@ -53,6 +53,9 @@ export async function draftInvoiceEmail(invoiceId: string, kind: "invoice" | "re
   const body = kind === "invoice"
     ? `Hi ${first},\n\n${pdfEngine() ? `Please find invoice ${inv.i.number} attached. A summary is below.` : `Please find invoice ${inv.i.number} below.`}\n\n${lines}\n\nTotal: ${money(inv.total, cur)}${inv.i.depositPercent ? `\nDeposit due now (${inv.i.depositPercent}%): ${money(owed, cur)}` : ""}\nDue by: ${date(inv.i.dueDate)}\n\n${link ? `Pay securely by card: ${link}\n\n` : ""}${bank ? `Or by bank transfer:\n${bank}\nReference: ${inv.i.number}\n\n` : ""}Any questions, just reply to this email.\n\nThank you.`
     : `Hi ${first},\n\nA friendly reminder that invoice ${inv.i.number} for ${money(inv.total, cur)} was due on ${date(inv.i.dueDate)}, and ${money(inv.balance, cur)} is still outstanding.\n\n${link ? `You can pay by card here: ${link}\n\n` : ""}${bank ? `Bank transfer details:\n${bank}\nReference: ${inv.i.number}\n\n` : ""}If you have already paid, thank you, and please ignore this message.\n\nKind regards`;
+  // a client who pays by Direct Debit is told the invoice will be collected, and is not asked to pay it another way
+  const dd = kind === "invoice" && cur === "GBP" && inv.i.planId && inv.i.clientId ? (await db.select().from(t.directDebits).where(and(eq(t.directDebits.clientId, inv.i.clientId), eq(t.directDebits.status, "active"))))[0] : undefined;
+  const byDebit = dd ? `Hi ${first},\n\n${pdfEngine() ? `Please find invoice ${inv.i.number} attached. A summary is below.` : `Please find invoice ${inv.i.number} below.`}\n\n${lines}\n\nTotal: ${money(inv.total, cur)}\n\nThis will be collected by Direct Debit${dd.last4 ? ` from your account ending ${dd.last4}` : ""}, so there is nothing you need to do. Stripe, our payment provider, will email you before the money is taken.\n\nKind regards` : null;
   // the firm version: sets out what the law adds to an overdue business debt. A person chooses to send it; the routine never does
   const late = withLate && kind === "reminder" ? await lateFigures(inv) : null;
   if (withLate && !late) return null;
@@ -63,7 +66,7 @@ export async function draftInvoiceEmail(invoiceId: string, kind: "invoice" | "re
     body: `${kind === "invoice" ? "Invoice ready to send" : late ? "Final reminder with the statutory late payment figures, ready to send" : "Payment reminder ready to send"} for ${inv.client.name}.`,
     clientId: inv.client.id, invoiceId, category: "billing or payment", urgency: kind === "reminder" ? "high" : "normal",
     summary: kind === "invoice" ? `Send invoice ${inv.i.number} (${money(inv.total, cur)})` : `Chase ${money(inv.balance, cur)} overdue on ${inv.i.number}${late ? `, stating ${money(late.total, cur)} of statutory interest and costs` : ""}`,
-    draftTo: inv.client.email, draftSubject: `${kind === "invoice" ? "Invoice" : late ? "Overdue invoice" : "Payment reminder:"} ${inv.i.number} from ${s.company.name}`, draftBody: firm ?? body,
+    draftTo: inv.client.email, draftSubject: `${kind === "invoice" ? "Invoice" : late ? "Overdue invoice" : "Payment reminder:"} ${inv.i.number} from ${s.company.name}`, draftBody: firm ?? byDebit ?? body,
   }).returning();
   return item;
 }

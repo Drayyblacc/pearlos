@@ -4,6 +4,7 @@ import { db, t } from "@/db";
 import type { QueueItem } from "@/db/schema";
 import { getSettings } from "@/lib/settings";
 import { getSecret } from "@/lib/secrets";
+import { doorConfigured } from "@/lib/door";
 import { logActivity } from "@/lib/log";
 import { fetchNewMail } from "@/lib/mail";
 import { chat, type Provider } from "@/lib/ai/providers";
@@ -54,6 +55,8 @@ export async function collectEmail() {
 
 /** Pulls website enquiries from the Supabase leads table. The first run looks back 30 days so earlier unseen leads are not lost. */
 export async function collectLeads() {
+  // once the client app is connected, enquiries arrive through its door with everything else, and this older direct reading stops
+  if (await doorConfigured()) return { added: 0, skipped: "Enquiries now come through the client app connection" };
   const url = (await getSecret("SUPABASE_URL"))?.replace(/\/$/, ""), key = await getSecret("SUPABASE_SERVICE_KEY");
   if (!url || !key) return { added: 0, skipped: "Supabase is not connected" };
   const [row] = await db.select().from(t.settings).where(eq(t.settings.key, "leads_cursor"));

@@ -1,13 +1,13 @@
 import Link from "next/link";
 import { asc, desc, eq, sql } from "drizzle-orm";
-import { Plus, RefreshCw, Pause, PlayCircle, Trash2, Eye, EyeOff, ExternalLink } from "lucide-react";
+import { Plus, RefreshCw, Pause, PlayCircle, Trash2, Eye, EyeOff, ExternalLink, FileBarChart } from "lucide-react";
 import { db, t } from "@/db";
 import { requireUser } from "@/lib/auth";
 import { monitoringBlocked, uptimeStats } from "@/lib/monitoring";
 import { clientOptions } from "@/lib/queries";
 import { PageHead } from "@/components/ui";
 import { Import20i } from "@/components/MonitorBits";
-import { addMonitor, monitorAction } from "@/actions/monitors";
+import { addMonitor, monitorAction, draftReportsNow } from "@/actions/monitors";
 import { ago, date } from "@/lib/format";
 import { Act } from "@/components/Act";
 
@@ -34,6 +34,7 @@ export default async function Monitors() {
     <>
       <PageHead eyebrow="Hosting" title="Website monitoring" sub={`${rows.length} sites watched every 5 minutes. ${down ? `${down} down right now.` : "All up."}`}>
         <Link href="/status" target="_blank" className="btn"><ExternalLink /> Public status page</Link>
+        <form action={draftReportsNow}><button className="btn" title="Drafts last month's report for each client with a monitored site. They wait in Approvals."><FileBarChart /> Draft last month&apos;s client reports</button></form>
       </PageHead>
       {blocked && <div className="flash err"><b>Checks from this computer cannot reach your sites.</b> {blocked.failing} of {blocked.of} failed in the same check at {new Date(blocked.since).toLocaleString("en-GB", { timeZone: "Europe/London", dateStyle: "medium", timeStyle: "short" })}. {blocked.reason}. The sites themselves are probably fine: open one on your phone using mobile data. Nothing is marked as down while this lasts, and checks resume by themselves.</div>}
       <div className="grid g4" style={{ marginBottom: 16 }}>

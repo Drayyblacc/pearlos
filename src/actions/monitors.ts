@@ -72,3 +72,12 @@ export async function import20i(): Promise<{ ok?: string; error?: string }> {
     return { ok: `${n} sites added from 20i.` };
   } catch (e) { return { error: (e as Error).message }; }
 }
+
+/** Drafts last month's client reports now. They wait in Approvals; nothing is sent. */
+export async function draftReportsNow() {
+  const user = await requireUser("monitors");
+  const { draftMonthlyReports } = await import("@/lib/reports");
+  const said = await draftMonthlyReports();
+  await logActivity({ userId: user.id, action: "create", entity: "report", summary: `${user.name} asked for last month's client reports: ${said}` });
+  revalidatePath("/queue"); revalidatePath("/monitors");
+}

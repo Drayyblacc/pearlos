@@ -12,6 +12,11 @@ import { keptRates } from "@/lib/rates";
 import { rateOn } from "@/lib/fx";
 import { lateFigures } from "@/lib/billing";
 import { PaymentLinkButton } from "@/components/BillingBits";
+import { CollectButton } from "@/components/DirectDebit";
+import { mandateOf } from "@/lib/directdebit";
+import { whyNot } from "@/lib/ddrules";
+import { db, t } from "@/db";
+import { desc, eq } from "drizzle-orm";
 import { Send } from "lucide-react";
 import { Act } from "@/components/Act";
 
@@ -20,6 +25,11 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
   const { id } = await params;
   const inv = await loadInvoice(id);
   if (!inv) notFound();
+  const ddMandate = inv.i.clientId ? await mandateOf(inv.i.clientId) : null;
+  const ddPast = ddMandate ? await db.select({ status: t.ddCollections.status, failure: t.ddCollections.failure }).from(t.ddCollections).where(eq(t.ddCollections.invoiceId, id)).orderBy(desc(t.ddCollections.createdAt)) : [];
+  const ddNo = whyNot({ kind: inv.i.kind, status: inv.i.status, currency: inv.i.currency, balance: inv.balance, clientId: inv.i.clientId }, ddMandate, ddPast);
+  const ddLast = ddPast[0];
+  const ddState = ddLast?.status === "processing" ? "A Direct Debit collection is with the bank. The payment is recorded here when it arrives." : ddLast?.status === "waiting" ? "A Direct Debit collection is waiting for the owner in Approvals." : ddLast?.status === "failed" ? `The last Direct Debit collection failed. ${ddLast.failure ?? ""}` : ddNo && ddMandate ? `Direct Debit: ${ddNo.charAt(0).toLowerCase()}${ddNo.slice(1)}.` : "";
   const { i } = inv;
   const cur = i.currency;
   // an invoice in another currency also shows what it is worth in home money, and each payment what actually arrived
@@ -69,6 +79,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
               <div className="card-head"><span className="h2">Get paid</span></div>
               <div className="stack" style={{ gap: 10 }}>
                 <PaymentLinkButton id={i.id} url={i.stripeLinkUrl} />
+                {ddMandate && <CollectButton invoiceId={i.id} owner={user.role === "OWNER"} whyNot={ddNo} last4={ddMandate.last4 ?? ""} state={ddState} />}
                 <div className="row wrap" style={{ gap: 6 }}>
                   <Act action={queueInvoiceEmail} fields={{ id: i.id, kind: "invoice" }} className="btn sm" disabled={!inv.client?.email}><Send /> Draft invoice email</Act>
                   <Act action={queueInvoiceEmail} fields={{ id: i.id, kind: "reminder" }} className="btn sm" disabled={!inv.client?.email}><Send /> Draft reminder</Act>

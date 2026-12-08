@@ -23,7 +23,7 @@ export async function malwareScan(_: unknown, fd: FormData): Promise<{ ok?: stri
 
 export type TriageState = {
   error?: string; scanned?: string | null; clean?: boolean; proposed?: string[]; waiting?: number;
-  canDo?: Finding[]; byHand?: Finding[]; check?: Finding[];
+  canDo?: Finding[]; byHand?: Finding[]; check?: Finding[]; doors?: string[]; admins?: number;
 } | undefined;
 
 /**
@@ -40,7 +40,7 @@ export async function malwareTriage(_: TriageState, fd: FormData): Promise<Triag
     revalidatePath(`/hosting/${id}`); revalidatePath("/hosting/maintenance");
     return {
       scanned: r.scanned ? r.scanned.toISOString() : null, clean: r.plan.findings.length === 0, proposed: r.proposed, waiting: r.waiting,
-      canDo: [...r.plan.coreRepair, ...r.plan.pluginsOff.flatMap((p) => p.files)], byHand: r.plan.byHand, check: r.plan.check,
+      canDo: [...r.plan.coreRepair, ...r.plan.pluginsOff.flatMap((p) => p.files)], byHand: r.plan.byHand, check: r.plan.check, doors: r.doors, admins: r.admins,
     };
   } catch (e) { return { error: (e as Error).message }; }
 }
@@ -87,5 +87,22 @@ export async function quarantineAct(_: Said, fd: FormData): Promise<Said> {
     await approveChange(row.id, user);
     revalidatePath(`/hosting/${q.packageId}`); revalidatePath("/hosting/maintenance");
     return { ok: kind === "quarantine_remove" ? "Being removed now. Refresh in a few seconds." : "Being put back now. Refresh in a few seconds." };
+  } catch (e) { return { error: (e as Error).message }; }
+}
+
+/**
+ * Proposes resetting every WordPress administrator's password on a site, for after a break in. It waits on the
+ * Maintenance page for the owner: people are signed out by it, so it is never done on a press alone.
+ */
+export async function proposeAdminReset(_: Said, fd: FormData): Promise<Said> {
+  const user = await requireUser("hosting");
+  const id = String(fd.get("id")), name = String(fd.get("name") ?? id);
+  try {
+    const row = await propose({ packageId: id, site: name, kind: "wp_admin_passwords", key: `admins:${new Date().toISOString().slice(0, 10)}`, risk: "medium", proposedBy: user.name,
+      title: "Reset every WordPress administrator's password", detail: "For after a break in, when a password may have been stolen. Every administrator account is given a long random password that nobody is shown, which signs out anyone using a stolen one. Each person then chooses a new password from \"Lost your password?\" on the WordPress sign in page, so tell them first. Nothing on the site is deleted or changed apart from those passwords." });
+    if (!row) return { ok: "Already proposed. Look under Hosting, Maintenance." };
+    await logActivity({ userId: user.id, action: "propose", entity: "hosting", entityId: id, summary: `${user.name} proposed resetting the WordPress administrator passwords on ${name}` });
+    revalidatePath("/hosting/maintenance");
+    return { ok: "Proposed. It waits under Hosting, Maintenance for the owner to approve." };
   } catch (e) { return { error: (e as Error).message }; }
 }

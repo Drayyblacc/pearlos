@@ -1,12 +1,14 @@
 import "server-only";
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, isNotNull, like } from "drizzle-orm";
+import { and, asc, eq, isNotNull, like } from "drizzle-orm";
 import { db, t } from "@/db";
 import { callDoor, doorConfigured, DoorError, reusedKey } from "./door";
 import { safeFetch } from "./netguard";
 import { planClients, planPlans, type AppClient, type AppMember, type AppProfile, type AppRetainer } from "./appimport";
 import { anchorOf } from "./invoicefmt";
 import { logActivity } from "./log";
+import { loadInvoice } from "./invoice";
+import { invoicePdf, pdfEngine } from "./pdf";
 
 // Keeps Pearl OS up to date with the client app. Every couple of minutes it asks the app's change list what is new
 // and brings it in: clients, care plans, files clients upload, and client queries and messages, which go to Approvals.
@@ -216,6 +218,86 @@ async function pushChanges(out: string[]) {
   }
 }
 
+type Lead = { id: string; created_at?: string | null; name?: string | null; email?: string | null; phone?: string | null; company?: string | null; service_interest?: string | null; subject?: string | null; notes?: string | null; message?: string | null };
+/** Website enquiries the app holds go into Approvals, each once, the same way the older direct reading did. */
+async function queueLeads(list: Lead[], out: string[]) {
+  for (const l of list) {
+    const externalId = `lead:${l.id}`;
+    const [dup] = await db.select({ id: t.queueItems.id }).from(t.queueItems).where(eq(t.queueItems.externalId, externalId));
+    if (dup) continue;
+    await db.insert(t.queueItems).values({
+      source: "website", externalId, fromName: clip(l.name, 200), fromEmail: (l.email ?? "").trim().toLowerCase().slice(0, 254),
+      subject: clip(l.service_interest ?? l.subject, 200) || "Website enquiry",
+      body: [clip(l.notes ?? l.message, 6000), l.phone ? `Phone: ${clip(l.phone, 60)}` : "", l.company ? `Company: ${clip(l.company, 200)}` : ""].filter(Boolean).join("\n"),
+      receivedAt: l.created_at ? new Date(l.created_at) : new Date(),
+    });
+    out.push(`enquiry from ${clip(l.name, 60) || clip(l.email, 60) || "the website"}`);
+  }
+}
+
+/** Enquiries from the last 30 days that were already in the app when the two were joined. Each comes in once. */
+export async function bringRecentLeads() {
+  const out: string[] = [], all: Lead[] = [];
+  for (let after: string | null = null, n = 0; n < 100; n++) {
+    const page: { rows: Lead[]; next: string | null } = await callDoor("rows.list", { table: "leads", after, limit: 200 });
+    all.push(...page.rows);
+    if (!page.next) break;
+    after = page.next;
+  }
+  const since = Date.now() - 30 * 864e5;
+  await queueLeads(all.filter((l) => l.created_at && new Date(l.created_at).getTime() > since), out);
+  return out.length;
+}
+
+const day = (d: Date | null) => (d ? d.toISOString().slice(0, 10) : null);
+const two = (n: number) => Math.round(n * 100) / 100;
+const PER_RUN = 8; // a PDF takes a few seconds to make, so a backlog goes across a few at a time
+
+/**
+ * Invoices that have been sent to a client show in the client app, read only, with the PDF and a pay link when
+ * there is one. A draft never goes, and neither does a quote. An invoice that was sent and later pulled back to a
+ * draft is marked void in the app, so the client stops seeing it. The app never emails the client about any of this.
+ */
+async function pushInvoices(out: string[]) {
+  const list = await db.select({ i: t.invoices, appId: t.clients.appId }).from(t.invoices).innerJoin(t.clients, eq(t.clients.id, t.invoices.clientId))
+    .where(and(isNotNull(t.clients.appId), eq(t.invoices.kind, "invoice"))).orderBy(asc(t.invoices.issueDate));
+  let sent = 0; const problems: string[] = [];
+  for (const { i, appId } of list) {
+    if (i.status === "draft" && !i.appPushHash) continue;
+    const inv = await loadInvoice(i.id);
+    if (!inv || !appId) continue;
+    const status = i.status === "draft" ? "void" : i.status;
+    // the PDF is filed once for each version of what the invoice says, never for a payment or a status change
+    const says = fingerprint([i.number, day(i.issueDate), day(i.dueDate), i.currency, i.subject, i.notes, i.terms, i.depositPercent, inv.items.map((x) => [x.description, x.detail, x.period, x.quantity, x.unitPrice])]).slice(0, 12);
+    const docRef = `invoice:${i.id}:${says}`;
+    const facts = { external_ref: i.id, client_id: appId, number: i.number, issue_date: day(i.issueDate), currency: i.currency, total: two(inv.total), paid: two(inv.paid), status, ...(i.dueDate ? { due_date: day(i.dueDate) } : {}) };
+    let last: { hash?: string; doc?: string; pay?: string | null } = {};
+    try { const v: unknown = i.appPushHash ? JSON.parse(i.appPushHash) : {}; if (v && typeof v === "object") last = v as typeof last; } catch { /* an unreadable note: send again */ }
+    const pay = status === "void" || status === "paid" ? null : i.stripeLinkUrl ?? null;
+    const wantDoc = status !== "void" && !!pdfEngine();
+    const hash = fingerprint([facts, pay]);
+    if (last.hash === hash && (!wantDoc || last.doc === docRef)) continue;
+    if (sent >= PER_RUN) break;
+    try {
+      let doc = last.doc;
+      if (wantDoc && last.doc !== docRef) {
+        const pdf = await invoicePdf(i.id);
+        await callDoor("document.file", { external_ref: docRef, client_id: appId, name: pdf.name, category: "invoice", mime: "application/pdf", data_base64: pdf.file.toString("base64"), visible_to_client: true, notify: false }, { key: `doc:${docRef}` });
+        // an older version of the PDF is hidden, never deleted
+        if (last.doc) await callDoor("document.withdraw", { external_ref: last.doc }, { key: `doc:${last.doc}:withdraw` }).catch(() => {});
+        doc = docRef;
+      }
+      // a pay link is sent when there is one, cleared when there was one and it has gone, and left out otherwise
+      const args = { ...facts, ...(doc ? { document_external_ref: doc } : {}), ...(pay ? { pay_url: pay } : last.pay ? { pay_url: null } : {}) };
+      await callDoor("invoice.upsert", args, { key: `invoice:${i.id}:${fingerprint(args)}` });
+      await db.update(t.invoices).set({ appPushHash: JSON.stringify({ hash, doc, pay }) }).where(eq(t.invoices.id, i.id));
+      sent++;
+    } catch (e) { problems.push(`${i.number}: ${(e as Error).message.slice(0, 140)}`); if (problems.length >= 3) break; }
+  }
+  if (sent) out.push(`sent ${sent} invoice${sent === 1 ? "" : "s"} to the client app`);
+  if (problems.length) out.push(`could not send ${problems.join("; ")}`);
+}
+
 /** The routine. The first run only notes where the change list has got to: history is brought in from the import page, not replayed. */
 export async function syncClientApp(): Promise<string> {
   if (!(await doorConfigured())) return "The client app is not connected";
@@ -226,6 +308,7 @@ export async function syncClientApp(): Promise<string> {
     for (let n = 0; n < 400; n++) { const p: Page = await callDoor("events.since", { after_id: id, limit: 500 }); id = p.last_id || id; if (!p.more) break; }
     await setCursor(id);
     await bringOpenQueries();
+    await bringRecentLeads().catch(() => 0); // an app without a leads table is not a reason to fail the join
     return "Connected. From now on anything new in the client app comes in by itself. Use Clients, From the client app, for what is already there";
   }
   const out: string[] = [];
@@ -240,11 +323,13 @@ export async function syncClientApp(): Promise<string> {
     const q = ids("queries", client); if (q.length) await queueQueries(await rows<Query>("queries", q), out);
     const m = ev.filter((e) => e.table === "messages" && client(e)); if (m.length) await bringMessages(m, out);
     const d = ids("documents", client); if (d.length) await bringFiles(d, out);
+    const l = ids("leads", (e) => e.op === "insert"); if (l.length) await queueLeads(await rows<Lead>("leads", l), out);
     // only moved on once the whole batch is in; if anything above throws, the same batch is tried again next time
     after = p.last_id || after;
     await setCursor(after);
     if (!p.more) break;
   }
   await pushChanges(out);
+  await pushInvoices(out);
   return out.length ? `Done: ${out.join("; ")}` : "Nothing new in the client app";
 }

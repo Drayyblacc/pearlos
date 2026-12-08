@@ -153,6 +153,8 @@ export const invoices = pgTable("invoices", {
   planId: text("plan_id"),
   stripeLinkId: text("stripe_link_id"),
   stripeLinkUrl: text("stripe_link_url"),
+  // what was last sent to the client app for this invoice, so it is only sent again when something changed
+  appPushHash: text("app_push_hash"),
   createdAt: created(),
   updatedAt: updated(),
 });
@@ -177,6 +179,43 @@ export const payments = pgTable("payments", {
   // for an invoice in another currency: the home money that actually arrived. Empty until it is known.
   homeAmount: doublePrecision("home_amount"),
 });
+
+/** One client's Direct Debit: the permission, held by Stripe, to collect from their bank account. No bank details are kept here beyond the last four digits. */
+export const directDebits = pgTable("direct_debits", {
+  id: id(),
+  clientId: text("client_id").notNull().unique().references(() => clients.id, { onDelete: "cascade" }),
+  status: text("status").default("invited").notNull(), // invited, active, failed, ended
+  stripeCustomerId: text("stripe_customer_id").notNull(),
+  sessionId: text("session_id"),
+  sessionUrl: text("session_url"),
+  sessionExpires: timestamp("session_expires", { withTimezone: true }),
+  paymentMethodId: text("payment_method_id"),
+  mandateId: text("mandate_id"),
+  last4: text("last4"),
+  note: text("note"),
+  createdBy: text("created_by").default("").notNull(),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/** One collection of one invoice by Direct Debit. Nothing is asked of the bank until the owner approves it. */
+export const ddCollections = pgTable(
+  "dd_collections",
+  {
+    id: id(),
+    invoiceId: text("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
+    clientId: text("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+    amount: doublePrecision("amount").notNull(),
+    status: text("status").default("waiting").notNull(), // waiting, processing, paid, failed, skipped
+    intentId: text("intent_id"),
+    failure: text("failure"),
+    askedBy: text("asked_by").default("").notNull(),
+    approvedBy: text("approved_by"),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [index("dd_collections_invoice_idx").on(t.invoiceId)],
+);
 
 /**
  * Exchange rates kept day by day, so totals in home money still work when the source cannot be reached.

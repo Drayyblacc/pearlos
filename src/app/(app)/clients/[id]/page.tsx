@@ -1,6 +1,9 @@
 import Link from "next/link";
 import { addClientFile, changeClientFile } from "@/actions/finance";
 import { AgreementsCard } from "@/components/AgreementBits";
+import { DirectDebitCard } from "@/components/DirectDebit";
+import { mandateOf } from "@/lib/directdebit";
+import { stripeConfigured } from "@/lib/stripe";
 import { doorConfigured } from "@/lib/door";
 import { notFound } from "next/navigation";
 import { desc, eq, sql } from "drizzle-orm";
@@ -12,7 +15,7 @@ import { getSettings } from "@/lib/settings";
 import { ClientForm } from "@/components/ClientForm";
 import { PageHead, Status } from "@/components/ui";
 import { deleteClient } from "@/actions/crm";
-import { date, money } from "@/lib/format";
+import { date, money, dateTime } from "@/lib/format";
 
 export default async function ClientPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ held?: string }> }) {
   const held = (await searchParams).held === "1";
@@ -30,6 +33,8 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
     .from(t.agreements).where(eq(t.agreements.clientId, id)).orderBy(desc(t.agreements.createdAt)))
     .map((a) => ({ id: a.id, title: a.title, status: a.status, signerEmail: a.signerEmail, linkUrl: a.linkUrl, lastError: a.lastError, offeredAt: a.offeredAt?.toISOString() ?? null, signedAt: a.signedAt?.toISOString() ?? null, signedBy: a.evidence?.typedName ?? null, method: a.evidence?.method ?? null, copySent: !!a.copySentAt, filed: !!a.filedAt, hasSigned: a.hasSigned }));
   const connected = await doorConfigured();
+  const dd = canOpen(user, "finance") ? await mandateOf(id) : null;
+  const stripeOn = await stripeConfigured();
   const files = await db.select({ id: t.clientFiles.id, name: t.clientFiles.name, size: t.clientFiles.size, withInvoices: t.clientFiles.withInvoices, createdAt: t.clientFiles.createdAt }).from(t.clientFiles).where(eq(t.clientFiles.clientId, id)).orderBy(desc(t.clientFiles.createdAt));
   return (
     <>
@@ -63,6 +68,7 @@ export default async function ClientPage({ params, searchParams }: { params: Pro
             </form>
           </div>
           <AgreementsCard clientId={c.id} rows={agreementRows} connected={connected} />
+          {canOpen(user, "finance") && <DirectDebitCard clientId={c.id} stripe={stripeOn} owner={user.role === "OWNER"} hasEmail={!!c.email} mandate={dd ? { status: dd.status, last4: dd.last4 ?? "", note: dd.note ?? "", url: dd.sessionUrl ?? "", expires: dd.sessionExpires ? dateTime(dd.sessionExpires) : "" } : null} />}
           {canOpen(user, "projects") && (
             <div className="card">
               <div className="card-head"><span className="h2">Projects</span><Link className="btn sm" href={`/projects/new?clientId=${c.id}`}><Plus /> Project</Link></div>

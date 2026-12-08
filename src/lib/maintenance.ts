@@ -4,7 +4,8 @@ import { db, t } from "@/db";
 import type { SiteChange, SiteItem, SiteSnapshot, User } from "@/db/schema";
 import { getSecret } from "./secrets";
 import { listHosting, malwareOf, post, read, requestMalwareScan, safeId, statusOf } from "./twentyi";
-import { ftpPath, heldPath, planFix, type Finding } from "./malwarefix";
+import { ftpPath, heldPath, likelyDoors, planFix, type Finding } from "./malwarefix";
+import { randomBytes } from "node:crypto";
 import { deleteHeld, moveToQuarantine, putBack } from "./sitefiles";
 import { createId } from "@/db/id";
 import { safeFetch } from "./netguard";
@@ -32,6 +33,7 @@ export const KINDS: Record<string, { label: string; backup: boolean; checkSite: 
   restore_staging: { label: "Restore from the staging copy", backup: false, checkSite: true },
   force_https: { label: "Force HTTPS", backup: false, checkSite: true },
   // the file itself is kept, so moving it is its own way back and needs no backup
+  wp_admin_passwords: { label: "Reset every WordPress administrator's password", backup: false, checkSite: false },
   quarantine_file: { label: "Move a flagged file into quarantine", backup: false, checkSite: true },
   quarantine_restore: { label: "Put a quarantined file back", backup: false, checkSite: true },
   quarantine_remove: { label: "Remove a quarantined file for good", backup: false, checkSite: false },
@@ -133,12 +135,17 @@ export async function malwarePlan(packageId: string) {
   // files already taken out of the site are not offered again
   const held = new Set((await db.select({ path: t.quarantine.path }).from(t.quarantine).where(and(eq(t.quarantine.packageId, pid), eq(t.quarantine.status, "held")))).map((q) => q.path));
   for (const f of plan.findings) if (held.has(ftpPath(f.path) ?? "")) { f.quarantine = false; f.todo = "Already moved into quarantine. It is listed below, where it can be put back or removed for good."; }
-  return { pid, site, mw, plan, stamp: mw.scanned ? mw.scanned.toISOString().slice(0, 16) : "scan" };
+  // how it probably got in: known holes, a newly added administrator, software left out of date
+  const [holes, users] = await Promise.all([read(`/package/${pid}/web/softwareVulnerabilities`, true), snap.wp ? read(`/package/${pid}/web/wordpressUsers`, true) : Promise.resolve({ ok: false, data: null })]);
+  const admins = (Array.isArray(users.data) ? users.data : []).filter(isObj).filter((u) => /administrator/i.test(String(u.roles ?? "")))
+    .map((u) => { const d = u.user_registered ? new Date(String(u.user_registered).replace(" ", "T") + "Z") : null; return { login: String(u.user_login ?? u.ID ?? "").slice(0, 60), registered: d && !isNaN(d.getTime()) ? d : null }; });
+  const doors = likelyDoors({ wp: snap.wp, plugins: snap.plugins, themes: snap.themes, php: snap.php, holes: holes.ok ? holes.data : null, admins, scanned: mw.scanned });
+  return { pid, site, mw, plan, doors, admins: admins.length, stamp: mw.scanned ? mw.scanned.toISOString().slice(0, 16) : "scan" };
 }
 
 export async function triageMalware(packageId: string, proposedBy: string) {
   const r = await malwarePlan(packageId);
-  if (!r) return { scanned: null as Date | null, infected: false, plan: null, proposed: [] as string[], waiting: 0 };
+  if (!r) return { scanned: null as Date | null, infected: false, plan: null, proposed: [] as string[], waiting: 0, doors: [] as string[], admins: 0 };
   const { pid, site, mw, plan, stamp } = r;
   const proposed: string[] = [];
   if (plan.coreRepair.length) {
@@ -152,7 +159,7 @@ export async function triageMalware(packageId: string, proposedBy: string) {
       detail: `Flagged by 20i's malware scan: ${list(p.files)}. Switching the plugin off stops its code running. Nothing is deleted: the plugin, its files and its settings stay, and it can be switched back on. Whatever the plugin does for the site stops until then. A new scan is asked for afterwards.` })) proposed.push(title);
   }
   const waiting = (await db.select({ n: sql<number>`count(*)::int` }).from(t.siteChanges).where(and(eq(t.siteChanges.packageId, pid), eq(t.siteChanges.status, "proposed"))))[0]?.n ?? 0;
-  return { scanned: mw.scanned, infected: mw.infected, plan, proposed, waiting };
+  return { scanned: mw.scanned, infected: mw.infected, plan, proposed, waiting, doors: r.doors, admins: r.admins };
 }
 
 /* ---------------- running an approved change ---------------- */
@@ -234,6 +241,22 @@ async function apply(c: SiteChange) {
       throw new Error("20i accepted the update but WordPress still reports the old version after 5 minutes");
     }
     case "wp_core_repair": await post(`${base}/wordpressChecksum`, {}); return "20i put the official core files back";
+    case "wp_admin_passwords": {
+      // each administrator gets a long random password that nobody is shown and nothing keeps, which signs out anyone
+      // using a stolen one. They choose a new one from "Lost your password?" on the WordPress sign in page
+      const users = await read(`${base}/wordpressUsers`, true);
+      if (!users.ok) throw new Error(users.error || "20i did not return the site's users");
+      const admins = (Array.isArray(users.data) ? users.data : []).filter(isObj).filter((u) => /administrator/i.test(String(u.roles ?? "")) && u.ID !== undefined);
+      if (!admins.length) throw new Error("20i lists no administrator accounts on this site");
+      const done: string[] = [], failed: string[] = [];
+      for (const u of admins) {
+        const who = String(u.user_login ?? u.ID);
+        try { await post(`${base}/wordpressUsers`, { type: "changePassword", ID: String(u.ID), password: randomBytes(24).toString("base64url"), user: null }); done.push(who); }
+        catch (e) { failed.push(`${who} (${(e as Error).message.slice(0, 80)})`); }
+      }
+      if (!done.length) throw new Error(`No password could be reset: ${failed.join("; ")}`);
+      return `Reset the password of ${done.length} administrator ${done.length === 1 ? "account" : "accounts"}: ${done.join(", ")}. Each person chooses a new one from "Lost your password?" on the WordPress sign in page${failed.length ? `. Not reset: ${failed.join("; ")}` : ""}`;
+    }
     case "quarantine_file": {
       const path = ftpPath(String(p.path ?? ""));
       if (!path) throw new Error("That path is not one Pearl OS will touch");
