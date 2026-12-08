@@ -35,16 +35,16 @@ export type AppSettings = {
     instructions: string;
     // used for website leads and invoice emails, which do not arrive through a mailbox
     defaultSendAccountId: string;
-    provider: "" | "ollama" | "anthropic" | "openrouter";
+    provider: "" | "ollama" | "anthropic" | "openrouter" | "gemini";
     model: string;
     alertOn: "all" | "high" | "none";
   };
   ai: {
-    defaultProvider: "ollama" | "anthropic" | "openrouter";
-    models: { ollama: string; anthropic: string; openrouter: string };
-    enabled: { ollama: boolean; anthropic: boolean; openrouter: boolean };
+    defaultProvider: "ollama" | "anthropic" | "openrouter" | "gemini";
+    models: { ollama: string; anthropic: string; openrouter: string; gemini: string };
+    enabled: { ollama: boolean; anthropic: boolean; openrouter: boolean; gemini: boolean };
     // more models people can pick per chat, besides the default one per provider
-    extraModels: { ollama: string[]; anthropic: string[]; openrouter: string[] };
+    extraModels: { ollama: string[]; anthropic: string[]; openrouter: string[]; gemini: string[] };
     // personal chats are forced onto the local model so private data never leaves the server
     personalLocalOnly: boolean;
     systemPrompt: string;
@@ -86,9 +86,10 @@ export const DEFAULT_SETTINGS: AppSettings = {
       ollama: process.env.OLLAMA_MODEL || "qwen3:8b",
       anthropic: process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5",
       openrouter: process.env.OPENROUTER_MODEL || "deepseek/deepseek-chat",
+      gemini: process.env.GEMINI_MODEL || "gemini-3.8-flash",
     },
-    enabled: { ollama: true, anthropic: true, openrouter: true },
-    extraModels: { ollama: [], anthropic: ["claude-haiku-5-5", "claude-opus-5-5"], openrouter: [] },
+    enabled: { ollama: true, anthropic: true, openrouter: true, gemini: true },
+    extraModels: { ollama: [], anthropic: ["claude-haiku-5-5", "claude-opus-5-5"], openrouter: [], gemini: [] },
     personalLocalOnly: true,
     systemPrompt:
       "You are the operations assistant for this business. Be direct and accurate. Use the tools to read real data before answering questions about clients, projects, tasks or money. Never invent figures.",

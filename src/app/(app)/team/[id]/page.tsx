@@ -48,8 +48,8 @@ export default async function Member({ params }: { params: Promise<{ id: string 
             <div className="field"><label>Areas (members only; admins see everything except activity and settings)</label>
               <div className="row wrap">{MODS.map(([k, l]) => <label key={k} className="check"><input type="checkbox" name={`mod_${k}`} defaultChecked={u.modules.includes(k)} /> {l}</label>)}</div></div>
             <div className="field"><label>AI providers allowed (none ticked means all enabled ones)</label>
-              <div className="row wrap">{[["ollama", "Local"], ["anthropic", "Claude API"], ["openrouter", "OpenRouter"]].map(([k, l]) => <label key={k} className="check"><input type="checkbox" name={`prov_${k}`} defaultChecked={u.aiProviders.includes(k)} /> {l}</label>)}</div></div>
-            <div className="field"><label>Paid AI (Claude and paid OpenRouter models). Free models are always allowed.</label>
+              <div className="row wrap">{[["ollama", "Local"], ["anthropic", "Claude API"], ["openrouter", "OpenRouter"], ["gemini", "Gemini API"]].map(([k, l]) => <label key={k} className="check"><input type="checkbox" name={`prov_${k}`} defaultChecked={u.aiProviders.includes(k)} /> {l}</label>)}</div></div>
+            <div className="field"><label>Paid AI (Claude, Gemini and paid OpenRouter models). Free models are always allowed.</label>
               <div className="stack" style={{ gap: 8 }}>
                 <label className="check"><input type="radio" name="ai_mode" value="free" defaultChecked={u.monthlyAiCap === 0} /> Free models only (local and OpenRouter free)</label>
                 <label className="check"><input type="radio" name="ai_mode" value="capped" defaultChecked={u.monthlyAiCap !== 0 && (u.dailyAiCap != null || u.weeklyAiCap != null || u.monthlyAiCap != null)} /> Paid with limits, then free models until the limit resets</label>

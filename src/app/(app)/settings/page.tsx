@@ -23,7 +23,7 @@ export default async function SettingsPage() {
   const local = await ollamaModels();
   const status = await secretStatus();
   const boxes = (await myMailAccounts(user)).map((a) => ({ id: a.id, email: a.email })); // never other people's personal mailboxes
-  const models = await modelOptions((["ollama", "anthropic", "openrouter"] as const).filter((p) => s.ai.enabled[p]));
+  const models = await modelOptions((["ollama", "anthropic", "openrouter", "gemini"] as const).filter((p) => s.ai.enabled[p]));
   const appUrl = process.env.APP_URL ?? "";
   const backups = user.role === "OWNER" ? (await listBackups()).slice(0, 5).map((b) => ({ name: b.name, size: b.size > 1e6 ? `${(b.size / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b.size / 1e3))} KB`, when: dateTime(b.at) })) : [];
   const [backupRun] = user.role === "OWNER" ? await db.select().from(t.routines).where(eq(t.routines.key, "backup")) : [];
@@ -31,6 +31,7 @@ export default async function SettingsPage() {
   const groups = [
     { id: "anthropic", title: "Claude (paid)", note: "Best quality. Pay per use.", fields: [f("ANTHROPIC_API_KEY"), f("ANTHROPIC_WORKSPACE_ID", false)] },
     { id: "openrouter", title: "OpenRouter (paid and free)", note: "One key for many models, including free ones whose names end in :free.", fields: [f("OPENROUTER_API_KEY")] },
+    { id: "gemini", title: "Gemini (Google)", note: "Google's models, straight from Google. Use a key from a project with billing switched on: Google says what is sent on a free key is used to improve its products, and what is sent on a paid key is not. Client emails and queries should never go through a free key.", fields: [f("GEMINI_API_KEY")] },
     { id: "ollama", title: "Local AI (free)", note: `Runs on this computer through the Ollama app. ${local.length ? `Installed: ${local.join(", ")}.` : "No models installed yet: in Terminal run ollama pull qwen3:8b"}`, fields: [f("OLLAMA_URL", false)] },
     { id: "stt", title: "Voice typing (Groq)", note: "Needed for talking to the assistant in Brave, Firefox and Arc, which have no voice typing of their own. Chrome, Edge and Safari work without it. Your speech is sent to Groq to be turned into text.", fields: [f("GROQ_API_KEY")] },
     { id: "fish", title: "Assistant voice (Fish Audio)", note: "Optional. Without it the browser voice is used.", fields: [f("FISH_AUDIO_API_KEY"), f("FISH_AUDIO_VOICE_ID", false)] },
@@ -109,22 +110,25 @@ export default async function SettingsPage() {
           <div className="form-grid">
             <Field label="Default provider">
               <select className="select" name="ai_default" defaultValue={s.ai.defaultProvider}>
-                <option value="anthropic">Claude API</option><option value="openrouter">OpenRouter</option><option value="ollama">Local (Ollama)</option>
+                <option value="anthropic">Claude API</option><option value="openrouter">OpenRouter</option><option value="gemini">Gemini API</option><option value="ollama">Local (Ollama)</option>
               </select>
             </Field>
             <div />
             <Field label="Claude model"><input className="input" name="model_anthropic" defaultValue={s.ai.models.anthropic} /></Field>
             <Field label="OpenRouter model (for example deepseek/deepseek-chat)"><input className="input" name="model_openrouter" defaultValue={s.ai.models.openrouter} /></Field>
+            <Field label="Gemini model (for example gemini-3.8-flash; Test on the Gemini card lists what your key can use)"><input className="input" name="model_gemini" defaultValue={s.ai.models.gemini} /></Field>
             <Field label={`Local model${local.length ? ` (installed: ${local.join(", ")})` : " (none installed yet)"}`}><input className="input" name="model_ollama" defaultValue={s.ai.models.ollama} /></Field>
             <div />
             <div className="full row wrap">
               <label className="check"><input type="checkbox" name="enable_anthropic" defaultChecked={s.ai.enabled.anthropic} /> Enable Claude API</label>
               <label className="check"><input type="checkbox" name="enable_openrouter" defaultChecked={s.ai.enabled.openrouter} /> Enable OpenRouter</label>
+              <label className="check"><input type="checkbox" name="enable_gemini" defaultChecked={s.ai.enabled.gemini} /> Enable Gemini API</label>
               <label className="check"><input type="checkbox" name="enable_ollama" defaultChecked={s.ai.enabled.ollama} /> Enable local models</label>
               <label className="check"><input type="checkbox" name="personal_local" defaultChecked={s.ai.personalLocalOnly} /> Personal chats always use the local model</label>
             </div>
             <Field label="More Claude models people can pick (one per line)"><textarea className="textarea" name="extra_anthropic" defaultValue={s.ai.extraModels.anthropic.join("\n")} /></Field>
             <Field label="More OpenRouter models (one per line, models ending in :free cost nothing)"><textarea className="textarea" name="extra_openrouter" defaultValue={s.ai.extraModels.openrouter.join("\n")} placeholder="for example a model id ending in :free" /></Field>
+            <Field label="More Gemini models people can pick (one per line)"><textarea className="textarea" name="extra_gemini" defaultValue={s.ai.extraModels.gemini.join("\n")} /></Field>
             <Field label="More local models (installed ones are listed automatically)"><textarea className="textarea" name="extra_ollama" defaultValue={s.ai.extraModels.ollama.join("\n")} /></Field>
             <div />
             <Field label="Assistant instructions" full><textarea className="textarea" name="system_prompt" defaultValue={s.ai.systemPrompt} style={{ minHeight: 120 }} /></Field>

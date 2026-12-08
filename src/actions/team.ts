@@ -41,7 +41,7 @@ async function target(id: string) {
 export async function updateMember(fd: FormData) {
   const { actor, u } = await target(String(fd.get("id")));
   const modules = Object.keys(MODULES).filter((m) => fd.get(`mod_${m}`) === "on");
-  const aiProviders = ["ollama", "anthropic", "openrouter"].filter((p) => fd.get(`prov_${p}`) === "on");
+  const aiProviders = ["ollama", "anthropic", "openrouter", "gemini"].filter((p) => fd.get(`prov_${p}`) === "on");
   if (u.role === "OWNER") throw new Error("The owner account cannot be changed here.");
   const role: "ADMIN" | "MEMBER" = actor.role !== "OWNER" ? "MEMBER" : fd.get("role") === "ADMIN" ? "ADMIN" : fd.get("role") === "MEMBER" ? "MEMBER" : (u.role as "ADMIN" | "MEMBER");
   // free: monthly 0. limits: any mix of day, week and month (empty box = no limit for that period). unlimited: all empty

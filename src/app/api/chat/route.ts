@@ -12,7 +12,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const conversationId = typeof body?.conversationId === "string" ? body.conversationId : "";
   const text = typeof body?.text === "string" ? body.text : "";
-  const provider = (["ollama", "anthropic", "openrouter"] as const).find((p) => p === body?.provider) as Provider | undefined;
+  const provider = (["ollama", "anthropic", "openrouter", "gemini"] as const).find((p) => p === body?.provider) as Provider | undefined;
   const model = typeof body?.model === "string" ? body.model.slice(0, 120) : undefined;
   if (!conversationId || !text.trim()) return NextResponse.json({ error: "Empty message" }, { status: 400 });
   try {

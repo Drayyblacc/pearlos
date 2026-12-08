@@ -4,7 +4,7 @@ import { db, t } from "@/db";
 import type { User } from "@/db/schema";
 import { getSettings } from "./settings";
 import { paidAllowed } from "./usage";
-import { ollamaModels, PROVIDERS, type Provider } from "./ai/providers";
+import { ollamaModels, providerConfigured, PROVIDERS, type Provider } from "./ai/providers";
 
 export async function chatShared(user: User) {
   const s = await getSettings();
@@ -43,6 +43,8 @@ export async function modelOptions(ids: Provider[]): Promise<ModelOption[]> {
   const seen = new Set<string>();
   const local = ids.includes("ollama") ? await ollamaModels() : [];
   for (const p of ids) {
+    // Gemini is switched on for everyone by default, so it is only offered once a key is saved
+    if (p === "gemini" && !(await providerConfigured("gemini"))) continue;
     const models = [s.ai.models[p], ...(s.ai.extraModels[p] ?? []), ...(p === "ollama" ? local : [])];
     for (const m of models) {
       const id = `${p}::${m}`;

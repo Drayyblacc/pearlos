@@ -6,7 +6,7 @@ A private business operating system for running a company with a team: clients, 
 
 | Area | What it does |
 | --- | --- |
-| Dashboard | AI usage gauges, model switch (Anthropic, OpenRouter, local), data flow view, cash, monthly income, target ring, your tasks, live team activity |
+| Dashboard | AI usage gauges, model switch (Anthropic, OpenRouter, Gemini, local), data flow view, cash, monthly income, target ring, your tasks, live team activity |
 | Clients | CRM with leads, active and past clients, linked projects and invoices |
 | Projects and tasks | Project boards (to do, in progress, done), assignment to team members, due dates, priorities |
 | Finance | Quotes and invoices with line items, deposits, payments, part payments, overdue tracking, expenses, print or save as PDF |
@@ -246,6 +246,10 @@ On an invoice, each line has a heading printed in bold, an optional smaller line
 ## Forgotten passwords
 
 The sign in page has a Forgot your password link. It emails a link that works once and for 30 minutes, sent from the mailbox chosen for alerts in Settings (otherwise the first business mailbox). The page answers the same way whether or not the address has an account. Setting a new password signs that person out everywhere and leaves two step sign in switched on. With no mailbox connected the link cannot be sent, and the reset tool on the server is the way in: `node scripts/reset-password.mjs you@example.com`.
+
+## Gemini
+
+Settings, Connections has a Gemini card for a Google Gemini API key (aistudio.google.com, Get API key). Test checks the key, shows which models it can use, and gets one word back from the chosen model. The model is set under Settings, AI, with more models people may pick listed one per line. Gemini is only offered in chats, on the home switch and to the inbox agent once a key is saved, and it counts as paid AI for budgets. Costs are worked out from Google's list prices as read in December 2026, with the thinking Gemini does before it answers counted as output, which is how Google bills it. A model the price table does not know shows no cost. Use a key from a Google project with billing switched on: Google says content sent on a free key is used to improve its products and content sent on a paid key is not, so client emails and queries should never go through a free key.
 
 ## Emails Pearl OS writes itself
 

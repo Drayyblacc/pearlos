@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
 import { logActivity } from "@/lib/log";
 import { getSettings, saveSettings } from "@/lib/settings";
-import type { Provider } from "@/lib/ai/providers";
+import { PROVIDER_IDS, type Provider } from "@/lib/ai/providers";
 import { str, toNum } from "@/lib/format";
 import { DEFAULT_BASE_RATES, readBaseRates } from "@/lib/latepay";
 import { SECRET_FIELDS, saveSecrets, getSecret, ollamaBase, anthropicHeaders, type SecretName } from "@/lib/secrets";
@@ -14,7 +14,7 @@ import { testTwentyi } from "@/lib/twentyi";
 export async function setDefaultProvider(fd: FormData) {
   const user = await requireUser("settings");
   const p = String(fd.get("provider")) as Provider;
-  if (!["ollama", "anthropic", "openrouter"].includes(p)) return;
+  if (!(PROVIDER_IDS as readonly string[]).includes(p)) return;
   const s = await getSettings();
   s.ai.defaultProvider = p;
   await saveSettings(s);
@@ -56,20 +56,22 @@ export async function saveSettingsAction(fd: FormData) {
   s.aiDailyBudget = toNum(fd.get("ai_budget_day")) ?? 0;
   s.aiWeeklyBudget = toNum(fd.get("ai_budget_week")) ?? 0;
   const wanted = str(fd.get("ai_default"));
-  if (wanted && ["ollama", "anthropic", "openrouter"].includes(wanted)) s.ai.defaultProvider = wanted as Provider;
+  if (wanted && (PROVIDER_IDS as readonly string[]).includes(wanted)) s.ai.defaultProvider = wanted as Provider;
   s.ai.models = {
     ollama: str(fd.get("model_ollama")) ?? s.ai.models.ollama,
     anthropic: str(fd.get("model_anthropic")) ?? s.ai.models.anthropic,
     openrouter: str(fd.get("model_openrouter")) ?? s.ai.models.openrouter,
+    gemini: str(fd.get("model_gemini"))?.replace(/^models\//, "") ?? s.ai.models.gemini,
   };
   s.ai.enabled = {
     ollama: fd.get("enable_ollama") === "on",
     anthropic: fd.get("enable_anthropic") === "on",
     openrouter: fd.get("enable_openrouter") === "on",
+    gemini: fd.get("enable_gemini") === "on",
   };
   s.ai.personalLocalOnly = fd.get("personal_local") === "on";
   const list = (k: string) => String(fd.get(k) ?? "").split(/[\n,]/).map((x) => x.trim()).filter(Boolean);
-  s.ai.extraModels = { anthropic: list("extra_anthropic"), openrouter: list("extra_openrouter"), ollama: list("extra_ollama") };
+  s.ai.extraModels = { anthropic: list("extra_anthropic"), openrouter: list("extra_openrouter"), ollama: list("extra_ollama"), gemini: list("extra_gemini").map((m) => m.replace(/^models\//, "")) };
   s.ai.systemPrompt = str(fd.get("system_prompt")) ?? s.ai.systemPrompt;
   s.alerts = {
     telegram: fd.get("alert_telegram") === "on", whatsapp: fd.get("alert_whatsapp") === "on", email: fd.get("alert_email") === "on",
@@ -130,6 +132,18 @@ export async function testConnection(_: ConnState, fd: FormData): Promise<ConnSt
       if (r.status === 404 || /model/i.test(why)) return { error: `The key works, but the model "${s.ai.models.anthropic}" is not available to it. Change the Claude model under AI models below. Claude said: ${why}` };
       if (r.status === 429) return { error: `The key works, but Claude says the limit is reached: ${why}` };
       return { error: `Claude answered ${r.status}: ${why || "no reason given"}` };
+    }
+    if (which === "gemini") {
+      if (!(await getSecret("GEMINI_API_KEY"))) return { error: "No Gemini key saved yet." };
+      const { geminiModels, chat } = await import("@/lib/ai/providers");
+      const have = await geminiModels();
+      const s = await getSettings();
+      const mine = s.ai.models.gemini;
+      const some = have.slice(0, 8).join(", ");
+      if (have.length && !have.includes(mine)) return { error: `The key works, but it cannot use "${mine}", the Gemini model chosen under AI below. It can use: ${some}. Put one of those in the Gemini model box and save.` };
+      // one real word back, so a key with no allowance left is caught here and not later in a chat
+      await chat({ provider: "gemini", model: mine, system: "Reply with the single word OK.", turns: [{ role: "user", content: "Say OK." }], tools: [], signal: AbortSignal.timeout(30000) });
+      return { ok: `Gemini key works and ${mine} answered.${have.length ? ` This key can also use: ${have.filter((m) => m !== mine).slice(0, 6).join(", ")}.` : ""}` };
     }
     if (which === "openrouter") {
       const key = await getSecret("OPENROUTER_API_KEY");

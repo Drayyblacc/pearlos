@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Cloud, Cpu, Sparkles, Route, Mail, Flame, Search, CreditCard, Send, MessageCircle, Database, Server, AudioLines, CalendarDays, Maximize2, Plug,
+  Cloud, Cpu, Sparkles, Route, Mail, Flame, Search, CreditCard, Send, MessageCircle, Database, Server, AudioLines, CalendarDays, Maximize2, Plug, Gem,
 } from "lucide-react";
 import type { FlowData } from "@/lib/dataflow";
 import { setDefaultProvider } from "@/actions/settings";
@@ -12,7 +12,7 @@ const SOURCE_COLORS = ["#ff7a45", "#ffbe55", "#8b7bff", "#48d6e8", "#ff4d8d", "#
 const CLOUD_STRANDS = ["#ff7a45", "#ffbe55", "#f3e9d2", "#c4baff", "#8b7bff"];
 const LOCAL_STRANDS = ["#8b7bff", "#c4baff", "#ffffff", "#a594ff", "#e6e0ff"];
 const ICONS: Record<string, typeof Mail> = {
-  anthropic: Sparkles, openrouter: Route, mail: Mail, firecrawl: Flame, web: Search, stripe: CreditCard, telegram: Send,
+  anthropic: Sparkles, openrouter: Route, gemini: Gem, mail: Mail, firecrawl: Flame, web: Search, stripe: CreditCard, telegram: Send,
   whatsapp: MessageCircle, leads: Database, twentyi: Server, fish: AudioLines, google: CalendarDays,
 };
 type View = "galaxy" | "river" | "network";

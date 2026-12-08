@@ -11,6 +11,7 @@ import { Gauge, Bars, Ring } from "@/components/Visuals";
 import { DataRiver } from "@/components/DataRiver";
 import { dataFlow } from "@/lib/dataflow";
 import { setDefaultProvider } from "@/actions/settings";
+import { providerConfigured } from "@/lib/ai/providers";
 import { Act } from "@/components/Act";
 
 export default async function Dashboard({ searchParams }: { searchParams: Promise<{ denied?: string }> }) {
@@ -48,6 +49,8 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
     : [];
 
   const local = s.ai.defaultProvider === "ollama";
+  // Gemini only joins the switch once a key is saved, so the row is not cluttered for those who do not use it
+  const geminiOn = s.ai.defaultProvider === "gemini" || (s.ai.enabled.gemini && (await providerConfigured("gemini")));
   const flow = await dataFlow(user.id);
   const budget = owner ? s.aiMonthlyBudget : (user.monthlyAiCap || s.aiMonthlyBudget);
   const target = s.monthlyTarget || 1;
@@ -82,6 +85,7 @@ export default async function Dashboard({ searchParams }: { searchParams: Promis
             <div className="seg" style={{ marginTop: 14 }}>
               <Act action={setDefaultProvider} fields={{ provider: "anthropic" }} className={s.ai.defaultProvider === "anthropic" ? "on" : ""}>Claude</Act>
               <Act action={setDefaultProvider} fields={{ provider: "openrouter" }} className={s.ai.defaultProvider === "openrouter" ? "on" : ""}>OpenRouter</Act>
+              {geminiOn && <Act action={setDefaultProvider} fields={{ provider: "gemini" }} className={s.ai.defaultProvider === "gemini" ? "on" : ""}>Gemini</Act>}
               <Act action={setDefaultProvider} fields={{ provider: "ollama" }} className={local ? "on" : ""}>Local</Act>
             </div>
           ) : <div className="stat-label" style={{ marginTop: 14 }}>Set by the owner</div>}

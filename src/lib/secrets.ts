@@ -8,6 +8,7 @@ export const SECRET_FIELDS = {
   ANTHROPIC_API_KEY: { label: "Claude API key", group: "anthropic", hint: "console.anthropic.com, API Keys" },
   ANTHROPIC_WORKSPACE_ID: { label: "Claude workspace ID", group: "anthropic", hint: "Optional. Only needed if your key is not tied to a workspace. Console, Settings, Workspaces (starts with wrkspc_)" },
   OPENROUTER_API_KEY: { label: "OpenRouter API key", group: "openrouter", hint: "openrouter.ai/keys" },
+  GEMINI_API_KEY: { label: "Gemini API key", group: "gemini", hint: "aistudio.google.com, Get API key" },
   OLLAMA_URL: { label: "Local AI address", group: "ollama", hint: "Leave empty for this computer (http://localhost:11434)" },
   FISH_AUDIO_API_KEY: { label: "Fish Audio API key", group: "fish", hint: "fish.audio, API keys" },
   FISH_AUDIO_VOICE_ID: { label: "Fish Audio voice ID", group: "fish", hint: "Optional, the voice to use" },

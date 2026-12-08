@@ -41,6 +41,7 @@ export async function dataFlow(userId: string): Promise<FlowData> {
     models: [
       { id: "anthropic", label: "Claude", on: s.ai.enabled.anthropic && on("ANTHROPIC_API_KEY") },
       { id: "openrouter", label: "OpenRouter", on: s.ai.enabled.openrouter && on("OPENROUTER_API_KEY") },
+      { id: "gemini", label: "Gemini", on: s.ai.enabled.gemini && on("GEMINI_API_KEY") },
     ],
     localModel: { label: s.ai.models.ollama || "Local model", on: s.ai.enabled.ollama },
     services: [
