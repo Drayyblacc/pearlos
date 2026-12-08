@@ -27,7 +27,9 @@ export async function hashPassword(pw: string) {
 export async function clientInfo() {
   const h = await headers();
   return {
-    ip: h.get("x-forwarded-for")?.split(",")[0]?.trim() ?? h.get("x-real-ip") ?? null,
+    // the last address in the list is the one the proxy in front of Pearl OS saw for itself. Anything before it was
+    // supplied by the visitor and could be made up to dodge the limit on sign in attempts or to falsify the record
+    ip: h.get("x-forwarded-for")?.split(",").pop()?.trim() || h.get("x-real-ip") || null,
     userAgent: h.get("user-agent"),
   };
 }

@@ -6,6 +6,7 @@ import { getSettings } from "@/lib/settings";
 import { logActivity } from "@/lib/log";
 import { chat, LocalSlow, PROVIDERS, type Provider, type Turn } from "./providers";
 import { runTool, searchMemory, toolsFor } from "./tools";
+import { note as noteTool, refusal, type Seen } from "./guard";
 import { canUseChat } from "@/lib/chataccess";
 import { paidAllowed } from "@/lib/usage";
 import { modelOptions } from "@/lib/chatdata";
@@ -102,6 +103,8 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
   const tools = toolsFor(user, others);
   let tokensIn = 0, tokensOut = 0, cost = 0, costKnown = true, finalText = "";
   const used: string[] = [];
+  // what has been read from outside in this turn; it decides which tool calls the program itself will refuse (see guard.ts)
+  const seen: Seen = { outside: false, userText: turns.filter((x) => x.role === "user").map((x) => x.content).join("\n"), offered: new Set() };
 
   let failed = "";
   try {
@@ -114,8 +117,11 @@ export async function runAgent(opts: { user: User; conversationId: string; text:
     turns.push({ role: "assistant", content: r.text, toolCalls: r.toolCalls });
     for (const c of r.toolCalls) {
       used.push(c.name);
-      const out = await runTool(c.name, c.args, { user, scope: conv.scope, others });
-      turns.push({ role: "tool", callId: c.id, name: c.name, content: JSON.stringify(out).slice(0, 12000) });
+      const no = refusal(c.name, c.args, seen);
+      const out = no ? { refused: no } : await runTool(c.name, c.args, { user, scope: conv.scope, others });
+      const text = JSON.stringify(out).slice(0, 12000);
+      if (!no) noteTool(c.name, text, seen);
+      turns.push({ role: "tool", callId: c.id, name: c.name, content: text });
     }
     if (round === 5) finalText = r.text || "I stopped after several tool steps. Ask me to continue if needed.";
   }

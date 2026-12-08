@@ -120,7 +120,10 @@ if (process.platform === "darwin" && process.env.PEARL_STAY_AWAKE === "1") {
 }
 
 console.log(`\n  Pearl OS is running at ${env.APP_URL}\n  Press Ctrl+C to stop.\n`);
-const app = spawn(process.execPath, [nextBin, "start", "-p", String(PORT)], { stdio: "inherit", env });
+// Once Pearl OS has an https address it is reached through the proxy on this computer (Tailscale or Caddy), so it
+// stops answering other devices on the network directly, where it would be plain unencrypted http. PEARL_BIND overrides.
+const BIND = process.env.PEARL_BIND || (env.APP_URL.startsWith("https://") ? "127.0.0.1" : "");
+const app = spawn(process.execPath, [nextBin, "start", "-p", String(PORT), ...(BIND ? ["-H", BIND] : [])], { stdio: "inherit", env });
 const stop = async () => { forget(); app.kill("SIGTERM"); await pg.stop().catch(() => {}); process.exit(0); };
 process.on("SIGINT", stop);
 process.on("SIGTERM", stop);
